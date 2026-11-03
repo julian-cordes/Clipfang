@@ -11,6 +11,7 @@ internal static partial class NativeMethods
     private const uint SwpNoZOrder = 0x0004;
     private const uint SwpNoActivate = 0x0010;
     private const uint MonitorInfoFlagsPrimary = 1;
+    private const uint MonitorDefaultToNearest = 2;
 
     [StructLayout(LayoutKind.Sequential)]
     private struct Rect { public int Left, Top, Right, Bottom; }
@@ -39,6 +40,9 @@ internal static partial class NativeMethods
     [LibraryImport("user32.dll")]
     private static partial uint GetDpiForWindow(nint hwnd);
 
+    [LibraryImport("user32.dll")]
+    private static partial nint MonitorFromWindow(nint hwnd, uint flags);
+
     [DllImport("user32.dll")]
     private static extern bool EnumDisplayMonitors(nint hdc, nint clip, MonitorEnumProc callback, nint data);
 
@@ -63,6 +67,17 @@ internal static partial class NativeMethods
     {
         var hwnd = new WindowInteropHelper(window).EnsureHandle();
         SetWindowPos(hwnd, 0, x, y, width, height, SwpNoZOrder | SwpNoActivate);
+    }
+
+    /// <summary>Grenzen des Monitors, auf dem der größte Teil des Fensters liegt, in physischen Pixeln.</summary>
+    public static PixelRect MonitorBoundsOf(Window window)
+    {
+        var hwnd = new WindowInteropHelper(window).EnsureHandle();
+        var monitor = MonitorFromWindow(hwnd, MonitorDefaultToNearest);
+        var info = new MonitorInfoEx { Size = Marshal.SizeOf<MonitorInfoEx>(), DeviceName = "" };
+        return GetMonitorInfo(monitor, ref info)
+            ? new PixelRect(info.Monitor.Left, info.Monitor.Top, info.Monitor.Right - info.Monitor.Left, info.Monitor.Bottom - info.Monitor.Top)
+            : default;
     }
 
     /// <summary>Grenzen des Hauptmonitors in physischen Pixeln.</summary>

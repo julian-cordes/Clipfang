@@ -1,11 +1,13 @@
+using System.Text.Json.Serialization;
+
 namespace GifCreator.Core.Capture;
 
 /// <summary>Rechteck in physischen Pixeln.</summary>
 public readonly record struct PixelRect(int X, int Y, int Width, int Height)
 {
-    public int Right => X + Width;
-    public int Bottom => Y + Height;
-    public long Area => (long)Width * Height;
+    [JsonIgnore] public int Right => X + Width;
+    [JsonIgnore] public int Bottom => Y + Height;
+    [JsonIgnore] public long Area => (long)Width * Height;
 
     public PixelRect Intersect(PixelRect other)
     {

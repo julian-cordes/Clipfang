@@ -22,9 +22,10 @@ public partial class RegionFrameWindow : Window
     {
         InitializeComponent();
         SourceInitialized += (_, _) => NativeMethods.ExcludeFromCapture(this);
-        Loaded += (_, _) => UpdateLabel();
-        SizeChanged += (_, _) => UpdateLabel();
-        DpiChanged += (_, _) => UpdateLabel();
+        Loaded += (_, _) => Refresh();
+        SizeChanged += (_, _) => Refresh();
+        LocationChanged += (_, _) => Refresh();
+        DpiChanged += (_, _) => Refresh();
     }
 
     public event Action? RegionChanged;
@@ -56,7 +57,7 @@ public partial class RegionFrameWindow : Window
                 region.Height + (int)Math.Round((Top_ + Bottom) * s));
         }
         UpdateLayout();
-        UpdateLabel();
+        Refresh();
     }
 
     /// <summary>Während der Aufnahme ist der Rahmen gesperrt und rot.</summary>
@@ -103,12 +104,20 @@ public partial class RegionFrameWindow : Window
 
     private void Grip_DragCompleted(object sender, DragCompletedEventArgs e) => RegionChanged?.Invoke();
 
-    private void UpdateLabel()
+    private void Refresh()
     {
         if (!IsLoaded || PresentationSource.FromVisual(Hole) is null)
             return;
         var r = Region;
         SizeLabel.Text = $"{r.Width} × {r.Height}";
+
+        // Liegt die Leiste über dem Monitorrand, wäre der Rahmen nicht mehr greifbar. Dann rutscht sie
+        // in den Bereich hinein; im Bild stört sie dort nicht, weil das Fenster von der Aufnahme ausgeschlossen ist.
+        double scale = NativeMethods.DpiScale(this);
+        bool noRoomAbove = r.Y - Top_ * scale < NativeMethods.MonitorBoundsOf(this).Y;
+        var shift = new TranslateTransform(0, noRoomAbove ? Top_ : 0);
+        TitleBar.RenderTransform = shift;
+        GripN.RenderTransform = shift;
     }
 
     private static SolidColorBrush Freeze(Color color)
