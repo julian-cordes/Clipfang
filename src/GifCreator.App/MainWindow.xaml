@@ -1,12 +1,27 @@
 ﻿<Window x:Class="GifCreator.App.MainWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
-        xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
-        xmlns:local="clr-namespace:GifCreator.App"
-        mc:Ignorable="d"
-        Title="MainWindow" Height="450" Width="800">
-    <Grid>
-
-    </Grid>
+        Title="GIF-Creator" SizeToContent="WidthAndHeight" ResizeMode="CanMinimize"
+        Topmost="True" WindowStartupLocation="Manual" Left="40" Top="40"
+        UseLayoutRounding="True">
+    <Window.Resources>
+        <Style TargetType="Button">
+            <Setter Property="Padding" Value="12,6" />
+            <Setter Property="Margin" Value="0,0,6,0" />
+        </Style>
+    </Window.Resources>
+    <StackPanel Margin="10" MinWidth="440">
+        <StackPanel Orientation="Horizontal">
+            <Button x:Name="RecordButton" Content="● Aufnehmen" Click="Record_Click" />
+            <Button x:Name="StopButton" Content="■ Stopp" Click="Stop_Click" IsEnabled="False" />
+            <TextBlock x:Name="TimeLabel" Text="00:00" VerticalAlignment="Center" Margin="8,0,16,0" FontSize="14" FontWeight="SemiBold" />
+            <Button x:Name="GifButton" Content="Als GIF…" Click="ExportGif_Click" IsEnabled="False" />
+            <Button x:Name="Mp4Button" Content="Als MP4…" Click="ExportMp4_Click" IsEnabled="False" />
+        </StackPanel>
+        <StackPanel Orientation="Horizontal" Margin="0,8,0,0">
+            <TextBlock x:Name="StatusLabel" Text="Rahmen platzieren und aufnehmen." VerticalAlignment="Center" TextWrapping="Wrap" MaxWidth="360" />
+            <Button x:Name="CancelExportButton" Content="Abbrechen" Click="CancelExport_Click" Visibility="Collapsed" Margin="10,0,0,0" Padding="8,2" />
+            <Button x:Name="ShowFileButton" Content="Im Ordner zeigen" Click="ShowFile_Click" Visibility="Collapsed" Margin="10,0,0,0" Padding="8,2" />
+        </StackPanel>
+    </StackPanel>
 </Window>

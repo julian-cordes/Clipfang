@@ -1,0 +1,56 @@
+using System.Text.Json;
+using GifCreator.Core.Capture;
+
+namespace GifCreator.Core;
+
+public static class AppPaths
+{
+    public static string DataRoot { get; } = Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "GifCreator");
+
+    public static string SessionsRoot => Path.Combine(DataRoot, "sessions");
+    public static string SettingsFile => Path.Combine(DataRoot, "settings.json");
+}
+
+/// <summary>Ordner einer einzelnen Aufnahme.</summary>
+public sealed record RecordingSession(string Directory)
+{
+    public string MasterPath => Path.Combine(Directory, "master.mkv");
+
+    public static RecordingSession Create(string? root = null)
+    {
+        var id = $"{DateTime.Now:yyyyMMdd-HHmmss}-{Guid.NewGuid().ToString("N")[..6]}";
+        var dir = Path.Combine(root ?? AppPaths.SessionsRoot, id);
+        System.IO.Directory.CreateDirectory(dir);
+        return new RecordingSession(dir);
+    }
+}
+
+public sealed class AppSettings
+{
+    public PixelRect? LastRegion { get; set; }
+    public string? FfmpegPath { get; set; }
+
+    private static readonly JsonSerializerOptions Options = new() { WriteIndented = true };
+
+    /// <summary>Eine fehlende oder beschädigte Datei führt zu Standardwerten statt zum Absturz.</summary>
+    public static AppSettings Load(string? path = null)
+    {
+        try
+        {
+            var json = File.ReadAllText(path ?? AppPaths.SettingsFile);
+            return JsonSerializer.Deserialize<AppSettings>(json, Options) ?? new AppSettings();
+        }
+        catch (Exception e) when (e is IOException or JsonException or UnauthorizedAccessException)
+        {
+            return new AppSettings();
+        }
+    }
+
+    public void Save(string? path = null)
+    {
+        var target = path ?? AppPaths.SettingsFile;
+        System.IO.Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+        File.WriteAllText(target, JsonSerializer.Serialize(this, Options));
+    }
+}
