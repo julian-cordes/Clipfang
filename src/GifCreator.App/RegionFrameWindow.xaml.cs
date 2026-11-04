@@ -18,10 +18,16 @@ public partial class RegionFrameWindow : Window
     private static readonly Brush IdleBrush = Freeze(Color.FromRgb(0xE8, 0xA3, 0x17));
     private static readonly Brush RecordingBrush = Freeze(Color.FromRgb(0xD6, 0x2B, 0x2B));
 
+    private bool _recording;
+
     public RegionFrameWindow()
     {
         InitializeComponent();
-        SourceInitialized += (_, _) => NativeMethods.ExcludeFromCapture(this);
+        SourceInitialized += (_, _) =>
+        {
+            NativeMethods.ExcludeFromCapture(this);
+            NativeMethods.AllowAnyWindowSize(this);
+        };
         Loaded += (_, _) => Refresh();
         SizeChanged += (_, _) => Refresh();
         LocationChanged += (_, _) => Refresh();
@@ -45,24 +51,40 @@ public partial class RegionFrameWindow : Window
     /// <summary>Setzt den Bereich in physischen Pixeln. Muss nach Show aufgerufen werden.</summary>
     public void SetRegion(PixelRect region)
     {
+        int x = 0, y = 0, width = 0, height = 0;
+
         // Zweimal: Der erste Aufruf kann das Fenster auf einen Monitor mit anderer Skalierung bringen,
         // erst danach stimmt die Umrechnung der Rahmenbreiten.
         for (int i = 0; i < 2; i++)
         {
             double s = NativeMethods.DpiScale(this);
-            NativeMethods.MoveWindowPixels(this,
-                region.X - (int)Math.Round(Side * s),
-                region.Y - (int)Math.Round(Top_ * s),
-                region.Width + (int)Math.Round(2 * Side * s),
-                region.Height + (int)Math.Round((Top_ + Bottom) * s));
+            x = region.X - (int)Math.Round(Side * s);
+            y = region.Y - (int)Math.Round(Top_ * s);
+            width = region.Width + (int)Math.Round(2 * Side * s);
+            height = region.Height + (int)Math.Round((Top_ + Bottom) * s);
+            NativeMethods.MoveWindowPixels(this, x, y, width, height);
         }
         UpdateLayout();
+
+        // Bei krummer Skalierung rundet das Layout die Rahmenbreiten anders als die Rechnung oben.
+        // Maßgeblich ist das Loch, deshalb wird die verbleibende Abweichung nachgemessen und ausgeglichen.
+        var actual = Region;
+        if (actual != region)
+        {
+            NativeMethods.MoveWindowPixels(this,
+                x + region.X - actual.X,
+                y + region.Y - actual.Y,
+                width + region.Width - actual.Width,
+                height + region.Height - actual.Height);
+            UpdateLayout();
+        }
         Refresh();
     }
 
     /// <summary>Während der Aufnahme ist der Rahmen gesperrt und rot.</summary>
     public void SetRecording(bool recording)
     {
+        _recording = recording;
         var brush = recording ? RecordingBrush : IdleBrush;
         TitleBar.Background = brush;
         TitleBar.IsHitTestVisible = !recording;
@@ -71,6 +93,7 @@ public partial class RegionFrameWindow : Window
             grip.Background = brush;
             grip.IsEnabled = !recording;
         }
+        Refresh();
     }
 
     private void TitleBar_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
@@ -118,6 +141,11 @@ public partial class RegionFrameWindow : Window
         var shift = new TranslateTransform(0, noRoomAbove ? Top_ : 0);
         TitleBar.RenderTransform = shift;
         GripN.RenderTransform = shift;
+
+        // Eine Leiste im Bereich würde während der Aufnahme die Klicks auf das Programm darunter schlucken.
+        var bar = _recording && noRoomAbove ? Visibility.Hidden : Visibility.Visible;
+        TitleBar.Visibility = bar;
+        GripN.Visibility = bar;
     }
 
     private static SolidColorBrush Freeze(Color color)

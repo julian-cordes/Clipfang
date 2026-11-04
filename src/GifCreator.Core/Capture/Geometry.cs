@@ -25,7 +25,15 @@ public readonly record struct PixelRect(int X, int Y, int Width, int Height)
 public sealed record DisplayOutput(int AdapterIndex, int OutputIndex, string DeviceName, PixelRect Bounds);
 
 /// <summary>Aufnahmeziel: ein Monitor und das Rechteck relativ zu dessen linker oberer Ecke.</summary>
-public sealed record CaptureTarget(DisplayOutput Output, PixelRect MonitorRelative, bool WasClipped);
+public sealed record CaptureTarget(DisplayOutput Output, PixelRect MonitorRelative, bool WasClipped)
+{
+    /// <summary>Der tatsächlich aufgenommene Bereich in Desktop-Koordinaten.</summary>
+    public PixelRect DesktopRegion => MonitorRelative with
+    {
+        X = MonitorRelative.X + Output.Bounds.X,
+        Y = MonitorRelative.Y + Output.Bounds.Y,
+    };
+}
 
 public static class RegionResolver
 {

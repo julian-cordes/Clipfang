@@ -19,6 +19,13 @@
             <Button x:Name="Mp4Button" Content="Als MP4…" Click="ExportMp4_Click" IsEnabled="False" />
         </StackPanel>
         <StackPanel Orientation="Horizontal" Margin="0,8,0,0">
+            <TextBlock Text="Quelle:" VerticalAlignment="Center" Margin="0,0,6,0" />
+            <ComboBox x:Name="SourceBox" Width="230" Margin="0,0,6,0" VerticalContentAlignment="Center"
+                      DropDownOpened="SourceBox_DropDownOpened" SelectionChanged="SourceBox_SelectionChanged" />
+            <Button x:Name="PickWindowButton" Content="Fenster wählen" Click="PickWindow_Click" Padding="8,3" />
+            <CheckBox x:Name="MouseCheck" Content="Mauszeiger" VerticalAlignment="Center" Margin="6,0,0,0" />
+        </StackPanel>
+        <StackPanel Orientation="Horizontal" Margin="0,8,0,0">
             <TextBlock x:Name="StatusLabel" Text="Rahmen platzieren und aufnehmen." VerticalAlignment="Center" TextWrapping="Wrap" MaxWidth="360" />
             <Button x:Name="CancelExportButton" Content="Abbrechen" Click="CancelExport_Click" Visibility="Collapsed" Margin="10,0,0,0" Padding="8,2" />
             <Button x:Name="ShowFileButton" Content="Im Ordner zeigen" Click="ShowFile_Click" Visibility="Collapsed" Margin="10,0,0,0" Padding="8,2" />

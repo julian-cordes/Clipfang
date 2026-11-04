@@ -5,8 +5,11 @@ namespace GifCreator.Core;
 
 public static class AppPaths
 {
-    public static string DataRoot { get; } = Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "GifCreator");
+    /// <summary>GIFCREATOR_DATA_DIR lenkt die Daten um, damit Testläufe echte Einstellungen und Aufnahmen nicht berühren.</summary>
+    public static string DataRoot { get; } =
+        Environment.GetEnvironmentVariable("GIFCREATOR_DATA_DIR") is { Length: > 0 } custom
+            ? custom
+            : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "GifCreator");
 
     public static string SessionsRoot => Path.Combine(DataRoot, "sessions");
     public static string SettingsFile => Path.Combine(DataRoot, "settings.json");
@@ -30,6 +33,7 @@ public sealed class AppSettings
 {
     public PixelRect? LastRegion { get; set; }
     public string? FfmpegPath { get; set; }
+    public bool DrawMouse { get; set; } = true;
 
     private static readonly JsonSerializerOptions Options = new() { WriteIndented = true };
 

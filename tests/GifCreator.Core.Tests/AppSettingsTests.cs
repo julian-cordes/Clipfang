@@ -25,6 +25,25 @@ public sealed class AppSettingsTests : IDisposable
         Assert.DoesNotContain("Area", File.ReadAllText(File_));
     }
 
+    [Fact]
+    public void Mouse_setting_survives_save_and_load()
+    {
+        new AppSettings { DrawMouse = false }.Save(File_);
+
+        Assert.False(AppSettings.Load(File_).DrawMouse);
+    }
+
+    [Fact]
+    public void Settings_from_before_the_mouse_option_keep_the_pointer_on()
+    {
+        File.WriteAllText(File_, """{ "LastRegion": { "X": 186, "Y": 206, "Width": 640, "Height": 360 }, "FfmpegPath": null }""");
+
+        var settings = AppSettings.Load(File_);
+
+        Assert.True(settings.DrawMouse);
+        Assert.Equal(new PixelRect(186, 206, 640, 360), settings.LastRegion);
+    }
+
     [Theory]
     [InlineData("{ kaputt")]
     [InlineData("")]

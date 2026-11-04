@@ -23,6 +23,8 @@ public partial class MainWindow : Window
     private TimeSpan _lastDuration;
     private string? _lastExport;
     private CancellationTokenSource? _exportCts;
+    private bool _syncingSource;
+    private PixelRect? _monitorRegion;
 
     public MainWindow()
     {
@@ -32,14 +34,21 @@ public partial class MainWindow : Window
         Closing += OnClosing;
         _clock.Tick += (_, _) => TimeLabel.Text = $"{_elapsed.Elapsed:mm\\:ss}";
         _frame.RegionChanged += SaveRegion;
+        _frame.RegionChanged += SyncSourceBox;
     }
 
     private void OnLoaded(object sender, RoutedEventArgs e)
     {
         _frame.Show();
-        _frame.SetRegion(_settings.LastRegion is { } saved && RegionResolver.Resolve(saved, DxgiOutputs.Enumerate()) is not null
-            ? saved
-            : DefaultRegion());
+        _frame.SetRegion(DefaultRegion());
+        if (_settings.LastRegion is { } saved && RegionResolver.Resolve(saved, DxgiOutputs.Enumerate()) is not null)
+            ApplyRegion(saved);
+
+        // Erst nach dem Setzen verbinden, sonst schriebe schon das Laden die Einstellungen zurück.
+        MouseCheck.IsChecked = _settings.DrawMouse;
+        MouseCheck.Checked += MouseCheck_Changed;
+        MouseCheck.Unchecked += MouseCheck_Changed;
+        RebuildSourceBox();
 
         _tool = FfmpegTool.Locate(_settings.FfmpegPath);
         if (_tool is null)
@@ -56,25 +65,139 @@ public partial class MainWindow : Window
         return new PixelRect(m.X + (m.Width - w) / 2, m.Y + (m.Height - h) / 2, w, h);
     }
 
+    private PixelRect CurrentRegion => _monitorRegion ?? _frame.Region;
+
+    /// <summary>
+    /// Setzt den Aufnahmebereich. Für einen ganzen Monitor wird der Rahmen ausgeblendet: Ein Fenster, das den
+    /// Monitor überdeckt, hält Windows für eine Vollbild-App und unterdrückt unter anderem Benachrichtigungen.
+    /// Der Rahmen behält dabei seine Position für die Rückkehr zum freien Bereich.
+    /// </summary>
+    private void ApplyRegion(PixelRect region)
+    {
+        if (DxgiOutputs.Enumerate().Any(o => o.Bounds == region))
+        {
+            _monitorRegion = region;
+            _frame.Hide();
+            return;
+        }
+        ShowFrame();
+        _frame.SetRegion(region);
+    }
+
+    private void ShowFrame()
+    {
+        _monitorRegion = null;
+        if (!_frame.IsVisible)
+            _frame.Show();
+    }
+
     private void SaveRegion()
     {
-        _settings.LastRegion = _frame.Region;
+        _settings.LastRegion = CurrentRegion;
         _settings.Save();
     }
+
+    private void RebuildSourceBox()
+    {
+        _syncingSource = true;
+        SourceBox.ItemsSource = SourceOptions.Build(DxgiOutputs.Enumerate());
+        _syncingSource = false;
+        SyncSourceBox();
+    }
+
+    /// <summary>Die Auswahl folgt dem Rahmen: Wird er von Hand verändert, springt sie auf den passenden Eintrag.</summary>
+    private void SyncSourceBox()
+    {
+        if (SourceBox.ItemsSource is not IReadOnlyList<SourceOption> options)
+            return;
+        _syncingSource = true;
+        SourceBox.SelectedItem = SourceOptions.Match(options, CurrentRegion);
+        _syncingSource = false;
+    }
+
+    /// <summary>Beim Öffnen neu einlesen, damit ein gerade angesteckter Monitor in der Liste steht.</summary>
+    private void SourceBox_DropDownOpened(object? sender, EventArgs e) => RebuildSourceBox();
+
+    private void SourceBox_SelectionChanged(object sender, System.Windows.Controls.SelectionChangedEventArgs e)
+    {
+        if (_syncingSource || SourceBox.SelectedItem is not SourceOption option)
+            return;
+        if (SourceOptions.Apply(option, CurrentRegion, DxgiOutputs.Enumerate()) is { } region)
+            ApplyRegion(region);
+        else
+            ShowFrame();
+        SaveRegion();
+        SyncSourceBox();
+        StatusLabel.Text = _monitorRegion is null
+            ? "Rahmen platzieren und aufnehmen."
+            : "Der ganze Monitor wird aufgenommen, der Rahmen ist dafür ausgeblendet.";
+    }
+
+    private void PickWindow_Click(object sender, RoutedEventArgs e)
+    {
+        var before = CurrentRegion;
+        var frameBefore = _frame.Region;
+        var previousStatus = StatusLabel.Text;
+        SetSourceControlsEnabled(false);
+        RecordButton.IsEnabled = false;
+        StatusLabel.Text = "Fenster anklicken. Esc oder Rechtsklick bricht ab.";
+
+        // Auch im Monitormodus zeigt der Rahmen beim Überfahren, was aufgenommen würde.
+        _frame.Show();
+        var overlay = new WindowPickOverlay();
+        overlay.Hovered += bounds =>
+        {
+            if (RegionResolver.Resolve(bounds, DxgiOutputs.Enumerate()) is { } target)
+                _frame.SetRegion(target.DesktopRegion);
+        };
+        overlay.Finished += bounds =>
+        {
+            var target = bounds is { } b ? RegionResolver.Resolve(b, DxgiOutputs.Enumerate()) : null;
+            if (target is null)
+            {
+                _frame.SetRegion(frameBefore);
+                ApplyRegion(before);
+            }
+            else
+            {
+                ApplyRegion(target.DesktopRegion);
+                SaveRegion();
+            }
+            SyncSourceBox();
+            SetSourceControlsEnabled(true);
+            RecordButton.IsEnabled = _tool is not null;
+            StatusLabel.Text = target is null
+                ? previousStatus
+                : target.WasClipped
+                    ? "Fenster gewählt und auf einen Monitor begrenzt. Der Rahmen verfolgt das Fenster nicht."
+                    : "Fenster gewählt. Der Rahmen verfolgt das Fenster nicht.";
+        };
+        overlay.Show();
+    }
+
+    private void MouseCheck_Changed(object sender, RoutedEventArgs e)
+    {
+        _settings.DrawMouse = MouseCheck.IsChecked == true;
+        _settings.Save();
+    }
+
+    private void SetSourceControlsEnabled(bool enabled) =>
+        SourceBox.IsEnabled = PickWindowButton.IsEnabled = MouseCheck.IsEnabled = enabled;
 
     private async void Record_Click(object sender, RoutedEventArgs e)
     {
         if (_tool is null)
             return;
 
-        var target = RegionResolver.Resolve(_frame.Region, DxgiOutputs.Enumerate());
+        var target = RegionResolver.Resolve(CurrentRegion, DxgiOutputs.Enumerate());
         if (target is null)
         {
-            StatusLabel.Text = "Der Rahmen liegt nicht ausreichend auf einem Monitor.";
+            StatusLabel.Text = "Der Bereich liegt nicht ausreichend auf einem Monitor.";
             return;
         }
 
         RecordButton.IsEnabled = false;
+        SetSourceControlsEnabled(false);
         GifButton.IsEnabled = Mp4Button.IsEnabled = false;
         ShowFileButton.Visibility = Visibility.Collapsed;
         StatusLabel.Text = "Starte Aufnahme…";
@@ -87,7 +210,7 @@ public partial class MainWindow : Window
             var region = target.MonitorRelative;
             var encoder = await EncoderProbe.FindAsync(_tool, region.Width, region.Height);
             var session = RecordingSession.Create();
-            capture = new FfmpegCapture(_tool, new CaptureRequest(target, encoder, session.MasterPath));
+            capture = new FfmpegCapture(_tool, new CaptureRequest(target, encoder, session.MasterPath, DrawMouse: _settings.DrawMouse));
             capture.Faulted += OnCaptureFaulted;
             await capture.StartAsync();
 
@@ -151,6 +274,7 @@ public partial class MainWindow : Window
     private void ResetToIdle(bool keepExport = false)
     {
         _frame.SetRecording(false);
+        SetSourceControlsEnabled(true);
         RecordButton.IsEnabled = _tool is not null;
         StopButton.IsEnabled = false;
         if (!keepExport)
