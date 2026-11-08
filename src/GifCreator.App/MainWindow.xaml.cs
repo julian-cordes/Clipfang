@@ -5,8 +5,6 @@ using System.Windows.Threading;
 using GifCreator.App.Interop;
 using GifCreator.Core;
 using GifCreator.Core.Capture;
-using GifCreator.Core.Export;
-using Microsoft.Win32;
 
 namespace GifCreator.App;
 
@@ -21,8 +19,7 @@ public partial class MainWindow : Window
     private FfmpegCapture? _capture;
     private RecordingSession? _lastSession;
     private TimeSpan _lastDuration;
-    private string? _lastExport;
-    private CancellationTokenSource? _exportCts;
+    private EditorWindow? _editor;
     private bool _syncingSource;
     private PixelRect? _monitorRegion;
 
@@ -198,9 +195,10 @@ public partial class MainWindow : Window
 
         RecordButton.IsEnabled = false;
         SetSourceControlsEnabled(false);
-        GifButton.IsEnabled = Mp4Button.IsEnabled = false;
-        ShowFileButton.Visibility = Visibility.Collapsed;
+        EditButton.IsEnabled = false;
         StatusLabel.Text = "Starte Aufnahme…";
+        if (_editor is not null)
+            await _editor.CloseAndWaitAsync();
         _frame.SetRecording(true);
         SaveRegion();
 
@@ -257,8 +255,9 @@ public partial class MainWindow : Window
         try
         {
             await capture.StopAsync();
-            GifButton.IsEnabled = Mp4Button.IsEnabled = true;
-            StatusLabel.Text = $"Aufnahme fertig ({_lastDuration:mm\\:ss}). Format wählen oder neu aufnehmen.";
+            EditButton.IsEnabled = true;
+            StatusLabel.Text = $"Aufnahme fertig ({_lastDuration:mm\\:ss}).";
+            OpenEditor();
         }
         catch (InvalidOperationException ex)
         {
@@ -278,80 +277,44 @@ public partial class MainWindow : Window
         RecordButton.IsEnabled = _tool is not null;
         StopButton.IsEnabled = false;
         if (!keepExport)
-            GifButton.IsEnabled = Mp4Button.IsEnabled = false;
+            EditButton.IsEnabled = false;
     }
 
-    private void ExportGif_Click(object sender, RoutedEventArgs e)
-    {
-        if (AskTarget("GIF-Datei|*.gif", ".gif") is { } path)
-            _ = ExportAsync(new GifOptions(_lastSession!.MasterPath, path));
-    }
+    private void Edit_Click(object sender, RoutedEventArgs e) => OpenEditor();
 
-    private void ExportMp4_Click(object sender, RoutedEventArgs e)
+    private void OpenEditor()
     {
-        if (AskTarget("MP4-Video|*.mp4", ".mp4") is { } path)
-            _ = ExportAsync(new Mp4Options(_lastSession!.MasterPath, path));
-    }
-
-    private string? AskTarget(string filter, string extension)
-    {
-        var dialog = new SaveFileDialog
+        if (_editor is not null)
         {
-            Filter = filter,
-            DefaultExt = extension,
-            FileName = $"Aufnahme {DateTime.Now:yyyy-MM-dd HH-mm-ss}{extension}",
-            InitialDirectory = Environment.GetFolderPath(Environment.SpecialFolder.MyVideos),
+            _editor.Activate();
+            return;
+        }
+        if (_tool is null || _lastSession is null)
+            return;
+
+        var editor = new EditorWindow(_tool, _lastSession, _settings) { Owner = this };
+        editor.ExportRunningChanged += running => RecordButton.IsEnabled = !running;
+        editor.Closed += (_, _) =>
+        {
+            _editor = null;
+            // Nur zurücksetzen, wenn gerade keine neue Aufnahme startet oder läuft.
+            if (_capture is null && StopButton.IsEnabled == false && SourceBox.IsEnabled)
+                RecordButton.IsEnabled = true;
         };
-        return dialog.ShowDialog(this) == true ? dialog.FileName : null;
-    }
-
-    private async Task ExportAsync(ExportOptions options)
-    {
-        RecordButton.IsEnabled = GifButton.IsEnabled = Mp4Button.IsEnabled = false;
-        ShowFileButton.Visibility = Visibility.Collapsed;
-        CancelExportButton.Visibility = Visibility.Visible;
-        _exportCts = new CancellationTokenSource();
-
-        var total = _lastDuration.TotalSeconds;
-        var progress = new Progress<TimeSpan>(done =>
-            StatusLabel.Text = total > 0 ? $"Exportiere… {Math.Min(100, done.TotalSeconds / total * 100):0} %" : "Exportiere…");
-
-        try
-        {
-            StatusLabel.Text = "Exportiere…";
-            await Exporter.RunAsync(_tool!, options, progress, _exportCts.Token);
-            _lastExport = options.OutputPath;
-            ShowFileButton.Visibility = Visibility.Visible;
-            StatusLabel.Text = $"Gespeichert: {Path.GetFileName(options.OutputPath)} ({new FileInfo(options.OutputPath).Length / 1024.0 / 1024.0:0.0} MB)";
-        }
-        catch (OperationCanceledException)
-        {
-            StatusLabel.Text = "Export abgebrochen.";
-        }
-        catch (Exception ex) when (ex is InvalidOperationException or IOException or System.ComponentModel.Win32Exception)
-        {
-            StatusLabel.Text = ex.Message;
-        }
-        finally
-        {
-            CancelExportButton.Visibility = Visibility.Collapsed;
-            RecordButton.IsEnabled = GifButton.IsEnabled = Mp4Button.IsEnabled = true;
-            _exportCts.Dispose();
-            _exportCts = null;
-        }
-    }
-
-    private void CancelExport_Click(object sender, RoutedEventArgs e) => _exportCts?.Cancel();
-
-    private void ShowFile_Click(object sender, RoutedEventArgs e)
-    {
-        if (_lastExport is not null)
-            Process.Start(new ProcessStartInfo("explorer.exe", $"/select,\"{_lastExport}\"") { UseShellExecute = true });
+        _editor = editor;
+        editor.Show();
     }
 
     private async void OnClosing(object? sender, System.ComponentModel.CancelEventArgs e)
     {
-        _exportCts?.Cancel();
+        if (_editor is { } editor)
+        {
+            // Erst alle Export-Prozesse beenden, sonst blieben sie und halbfertige Dateien zurück.
+            e.Cancel = true;
+            await editor.CloseAndWaitAsync();
+            Close();
+            return;
+        }
         var capture = _capture;
         if (capture is not null)
         {

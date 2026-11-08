@@ -8,7 +8,7 @@ public sealed record CaptureRequest(
     CaptureTarget Target,
     MasterEncoder Encoder,
     string OutputPath,
-    int Fps = 30,
+    int Fps = Export.TrimRange.MasterFps,
     bool DrawMouse = true);
 
 public static class CaptureCommand

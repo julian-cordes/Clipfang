@@ -15,8 +15,7 @@
             <Button x:Name="RecordButton" Content="● Aufnehmen" Click="Record_Click" />
             <Button x:Name="StopButton" Content="■ Stopp" Click="Stop_Click" IsEnabled="False" />
             <TextBlock x:Name="TimeLabel" Text="00:00" VerticalAlignment="Center" Margin="8,0,16,0" FontSize="14" FontWeight="SemiBold" />
-            <Button x:Name="GifButton" Content="Als GIF…" Click="ExportGif_Click" IsEnabled="False" />
-            <Button x:Name="Mp4Button" Content="Als MP4…" Click="ExportMp4_Click" IsEnabled="False" />
+            <Button x:Name="EditButton" Content="Vorschau und Export…" Click="Edit_Click" IsEnabled="False" />
         </StackPanel>
         <StackPanel Orientation="Horizontal" Margin="0,8,0,0">
             <TextBlock Text="Quelle:" VerticalAlignment="Center" Margin="0,0,6,0" />
@@ -25,10 +24,6 @@
             <Button x:Name="PickWindowButton" Content="Fenster wählen" Click="PickWindow_Click" Padding="8,3" />
             <CheckBox x:Name="MouseCheck" Content="Mauszeiger" VerticalAlignment="Center" Margin="6,0,0,0" />
         </StackPanel>
-        <StackPanel Orientation="Horizontal" Margin="0,8,0,0">
-            <TextBlock x:Name="StatusLabel" Text="Rahmen platzieren und aufnehmen." VerticalAlignment="Center" TextWrapping="Wrap" MaxWidth="360" />
-            <Button x:Name="CancelExportButton" Content="Abbrechen" Click="CancelExport_Click" Visibility="Collapsed" Margin="10,0,0,0" Padding="8,2" />
-            <Button x:Name="ShowFileButton" Content="Im Ordner zeigen" Click="ShowFile_Click" Visibility="Collapsed" Margin="10,0,0,0" Padding="8,2" />
-        </StackPanel>
+        <TextBlock x:Name="StatusLabel" Text="Rahmen platzieren und aufnehmen." Margin="0,8,0,0" TextWrapping="Wrap" MaxWidth="440" HorizontalAlignment="Left" />
     </StackPanel>
 </Window>

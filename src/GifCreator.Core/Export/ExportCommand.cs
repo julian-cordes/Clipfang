@@ -8,7 +8,13 @@ public abstract record ExportOptions(string InputPath, string OutputPath)
     public double? TrimStart { get; init; }
     public double? TrimEnd { get; init; }
     public int? MaxWidth { get; init; }
+
+    /// <summary>Länge des Ergebnisses. Fortschritt zählt ab dem Schnittanfang, nicht ab dem Anfang des Masters.</summary>
+    public double OutputDuration(double masterDuration) => (TrimEnd ?? masterDuration) - (TrimStart ?? 0);
 }
+
+/// <summary>Abspielbare Kopie für die Vorschau, ohne Schnitt: Ihre Zeitachse entspricht genau der des Masters.</summary>
+public sealed record ProxyOptions(string InputPath, string OutputPath, int Width, int Height) : ExportOptions(InputPath, OutputPath);
 
 public sealed record GifOptions(string InputPath, string OutputPath) : ExportOptions(InputPath, OutputPath)
 {
@@ -30,8 +36,31 @@ public static class ExportCommand
     {
         GifOptions gif => BuildGif(gif),
         Mp4Options mp4 => BuildMp4(mp4),
+        ProxyOptions proxy => BuildProxy(proxy),
         _ => throw new ArgumentOutOfRangeException(nameof(options)),
     };
+
+    /// <summary>
+    /// Maße der Vorschau: Die längere Seite höchstens 1280, die kürzere mindestens 48 Pixel,
+    /// weil der H.264-Decoder von Windows kleinere Videos ablehnt. Das Seitenverhältnis bleibt erhalten.
+    /// </summary>
+    public static (int Width, int Height) ProxySize(int width, int height)
+    {
+        var factor = Math.Max(Math.Min(1.0, 1280.0 / Math.Max(width, height)), 48.0 / Math.Min(width, height));
+        return (Even(width * factor), Even(height * factor));
+    }
+
+    private static int Even(double value) => (int)Math.Round(value / 2) * 2;
+
+    private static List<string> BuildProxy(ProxyOptions o)
+    {
+        var args = Prefix(o);
+        args.AddRange(["-vf", Invariant($"scale={o.Width}:{o.Height}:flags=bilinear,format=yuv420p")]);
+        // Kurzer Keyframe-Abstand, damit das Springen in der Vorschau schnell geht.
+        args.AddRange(["-c:v", "libx264", "-preset", "veryfast", "-crf", "26", "-g", "15"]);
+        args.AddRange(["-movflags", "+faststart", "-an", o.OutputPath]);
+        return args;
+    }
 
     private static List<string> BuildGif(GifOptions o)
     {

@@ -86,6 +86,92 @@ public sealed class ExportIntegrationTests : IDisposable
     }
 
     [Fact]
+    public async Task Probe_reads_the_real_master()
+    {
+        var info = await MediaProbe.ReadAsync(_tool, CreateMaster());
+
+        Assert.Equal((321, 241), (info.Width, info.Height));
+        Assert.InRange(info.Duration, 2.9, 3.1);
+    }
+
+    [Fact]
+    public async Task Proxy_is_playable_and_as_long_as_the_master()
+    {
+        var master = CreateMaster();
+        var info = await MediaProbe.ReadAsync(_tool, master);
+        var (width, height) = ExportCommand.ProxySize(info.Width, info.Height);
+        var output = Path_("p.mp4");
+
+        await Exporter.RunAsync(_tool, new ProxyOptions(master, output, width, height));
+
+        var r = Probe(output);
+        Assert.Equal("h264", r.Codec);
+        Assert.Equal("yuv420p", r.PixFmt);
+        Assert.Equal((320, 240), (r.Width, r.Height));
+        Assert.InRange(r.Duration, info.Duration - 0.05, info.Duration + 0.05);
+    }
+
+    /// <summary>Ähnlichkeit zweier Bilder in dB, höher heißt ähnlicher.</summary>
+    private double Psnr(string a, string b)
+    {
+        var psi = new ProcessStartInfo(_tool.FfmpegPath) { UseShellExecute = false, RedirectStandardError = true, RedirectStandardOutput = true, CreateNoWindow = true };
+        foreach (var arg in new[] { "-hide_banner", "-i", a, "-i", b, "-lavfi", "psnr", "-f", "null", "-" })
+            psi.ArgumentList.Add(arg);
+        using var p = Process.Start(psi)!;
+        p.StandardOutput.ReadToEndAsync();
+        var log = p.StandardError.ReadToEnd();
+        p.WaitForExit();
+        const string marker = "average:";
+        var start = log.LastIndexOf(marker, StringComparison.Ordinal);
+        Assert.True(start >= 0, log);
+        var value = log[(start + marker.Length)..].Split(' ')[0];
+        return value == "inf" ? double.PositiveInfinity : double.Parse(value, CultureInfo.InvariantCulture);
+    }
+
+    private string FrameAt(string input, double? seconds, string name)
+    {
+        var output = Path_(name);
+        var args = new List<string> { "-hide_banner", "-y", "-loglevel", "error" };
+        if (seconds is { } s)
+            args.AddRange(["-ss", s.ToString(CultureInfo.InvariantCulture)]);
+        args.AddRange(["-i", input, "-frames:v", "1", output]);
+        Run(_tool.FfmpegPath, [.. args]);
+        return output;
+    }
+
+    [Fact]
+    public async Task Trim_start_matches_the_proxy_frame_at_the_same_time()
+    {
+        var master = Path_("moving.mkv");
+        Run(_tool.FfmpegPath, "-hide_banner", "-y", "-loglevel", "error", "-f", "lavfi", "-i", "testsrc2=s=320x240:r=30:d=3",
+            "-pix_fmt", "yuv444p", "-c:v", "libx264", "-preset", "ultrafast", "-qp", "0", master);
+        var proxy = Path_("p.mp4");
+        await Exporter.RunAsync(_tool, new ProxyOptions(master, proxy, 320, 240));
+        var trimmed = Path_("t.mp4");
+        await Exporter.RunAsync(_tool, new Mp4Options(master, trimmed) { TrimStart = 1, TrimEnd = 2 });
+
+        var first = FrameAt(trimmed, null, "first.png");
+        var same = Psnr(first, FrameAt(proxy, 1.0, "same.png"));
+        var other = Psnr(first, FrameAt(proxy, 1.5, "other.png"));
+
+        Assert.True(same > other + 3, $"gleich={same} dB, anders={other} dB");
+    }
+
+    [Fact]
+    public async Task Estimate_lands_near_the_real_size_and_cleans_up()
+    {
+        var master = CreateMaster();
+        var options = new Mp4Options(master, Path_("o.mp4"));
+        var temp = Path_("estimate");
+
+        var estimate = await SizeEstimator.EstimateAsync(_tool, options, 3.0, temp);
+        await Exporter.RunAsync(_tool, options);
+
+        Assert.InRange(estimate, new FileInfo(options.OutputPath).Length / 2, new FileInfo(options.OutputPath).Length * 2);
+        Assert.False(Directory.Exists(temp));
+    }
+
+    [Fact]
     public async Task Failed_export_throws_and_leaves_no_file()
     {
         var output = Path_("o.mp4");

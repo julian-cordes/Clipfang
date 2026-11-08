@@ -1,5 +1,6 @@
 using System.Text.Json;
 using GifCreator.Core.Capture;
+using GifCreator.Core.Export;
 
 namespace GifCreator.Core;
 
@@ -13,12 +14,22 @@ public static class AppPaths
 
     public static string SessionsRoot => Path.Combine(DataRoot, "sessions");
     public static string SettingsFile => Path.Combine(DataRoot, "settings.json");
+
+    /// <summary>Startordner des Speicherdialogs. Testläufe sollen nicht in den echten Videos-Ordner schreiben.</summary>
+    public static string ExportFolder => ResolveExportFolder(
+        Environment.GetEnvironmentVariable("GIFCREATOR_DATA_DIR"),
+        Environment.GetFolderPath(Environment.SpecialFolder.MyVideos));
+
+    public static string ResolveExportFolder(string? redirectedDataRoot, string videosFolder) =>
+        string.IsNullOrEmpty(redirectedDataRoot) ? videosFolder : Path.Combine(redirectedDataRoot, "exports");
 }
 
 /// <summary>Ordner einer einzelnen Aufnahme.</summary>
 public sealed record RecordingSession(string Directory)
 {
     public string MasterPath => Path.Combine(Directory, "master.mkv");
+    public string ProxyPath => Path.Combine(Directory, "proxy.mp4");
+    public string EstimateDirectory => Path.Combine(Directory, "estimate");
 
     public static RecordingSession Create(string? root = null)
     {
@@ -34,6 +45,12 @@ public sealed class AppSettings
     public PixelRect? LastRegion { get; set; }
     public string? FfmpegPath { get; set; }
     public bool DrawMouse { get; set; } = true;
+    public ExportFormat ExportFormat { get; set; } = ExportFormat.Gif;
+    public int GifFps { get; set; } = 15;
+    public int Mp4Fps { get; set; } = 30;
+    public int? ExportMaxWidth { get; set; }
+    public ExportQuality ExportQuality { get; set; } = ExportQuality.High;
+    public bool GifLoop { get; set; } = true;
 
     private static readonly JsonSerializerOptions Options = new() { WriteIndented = true };
 
