@@ -98,7 +98,7 @@ public partial class EditorWindow : Window
         MicVolumeRow.Visibility = HasTrack("mic") ? Visibility.Visible : Visibility.Collapsed;
         SystemVolumeSlider.Value = _settings.SystemVolumePercent;
         MicVolumeSlider.Value = _settings.MicVolumePercent;
-        OffsetSlider.Value = _settings.AudioOffsetMs;
+        OffsetSlider.Value = _settings.AudioShiftMs;
         UpdateAudioLabels();
 
         PreviewAudioCheck.Visibility = _tracks.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
@@ -124,7 +124,7 @@ public partial class EditorWindow : Window
         UpdateAudioLabels();
         _settings.SystemVolumePercent = (int)SystemVolumeSlider.Value;
         _settings.MicVolumePercent = (int)MicVolumeSlider.Value;
-        _settings.AudioOffsetMs = (int)OffsetSlider.Value;
+        _settings.AudioShiftMs = (int)OffsetSlider.Value;
         _settings.Save();
         ScheduleEstimate();
     }

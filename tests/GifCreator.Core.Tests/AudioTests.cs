@@ -164,6 +164,23 @@ public class AudioTests
     }
 
     [Fact]
+    public void Settings_from_before_the_measured_default_get_the_new_shift()
+    {
+        var file = Path.GetTempFileName();
+        try
+        {
+            // Ältere Dateien enthalten den Regler unter dem alten Namen mit 0, das wäre sonst die neue Vorgabe.
+            File.WriteAllText(file, """{"AudioOffsetMs":0}""");
+
+            Assert.Equal(-70, AppSettings.Load(file).AudioShiftMs);
+        }
+        finally
+        {
+            File.Delete(file);
+        }
+    }
+
+    [Fact]
     public void Missing_session_file_means_no_tracks()
     {
         Assert.Empty(new RecordingSession(Path.Combine(Path.GetTempPath(), "gibt-es-nicht-" + Guid.NewGuid())).LoadAudioTracks());

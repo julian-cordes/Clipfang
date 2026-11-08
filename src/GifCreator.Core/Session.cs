@@ -80,7 +80,8 @@ public sealed class AppSettings
     public string? MicrophoneDevice { get; set; }
     public int SystemVolumePercent { get; set; } = 100;
     public int MicVolumePercent { get; set; } = 100;
-    public int AudioOffsetMs { get; set; }
+    /// <summary>Negativ legt den Ton früher. Gemessen lag das Bild 57 bis 89 ms vor dem Ton.</summary>
+    public int AudioShiftMs { get; set; } = -70;
     public bool PreviewAudio { get; set; }
     public double? MainWindowLeft { get; set; }
     public double? MainWindowTop { get; set; }
