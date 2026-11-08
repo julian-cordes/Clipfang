@@ -15,7 +15,10 @@ public abstract record ExportOptions(string InputPath, string OutputPath)
 }
 
 /// <summary>Abspielbare Kopie für die Vorschau, ohne Schnitt: Ihre Zeitachse entspricht genau der des Masters.</summary>
-public sealed record ProxyOptions(string InputPath, string OutputPath, int Width, int Height) : ExportOptions(InputPath, OutputPath);
+public sealed record ProxyOptions(string InputPath, string OutputPath, int Width, int Height) : ExportOptions(InputPath, OutputPath)
+{
+    public AudioMix? Audio { get; init; }
+}
 
 public sealed record GifOptions(string InputPath, string OutputPath) : ExportOptions(InputPath, OutputPath)
 {
@@ -75,11 +78,25 @@ public static class ExportCommand
     private static List<string> BuildProxy(ProxyOptions o)
     {
         var args = Prefix(o);
-        args.AddRange(["-vf", Invariant($"scale={o.Width}:{o.Height}:flags=bilinear,format=yuv420p")]);
+        AddStreams(args, Invariant($"scale={o.Width}:{o.Height}:flags=bilinear,format=yuv420p"), o, o.Audio);
         // Kurzer Keyframe-Abstand, damit das Springen in der Vorschau schnell geht.
         args.AddRange(["-c:v", "libx264", "-preset", "veryfast", "-crf", "26", "-g", "15"]);
-        args.AddRange(["-movflags", "+faststart", "-an", o.OutputPath]);
+        args.AddRange(["-movflags", "+faststart", o.OutputPath]);
         return args;
+    }
+
+    /// <summary>Bildfilter und, falls Tonspuren da sind, die Tonmischung. Ohne Ton bleibt die Datei stumm.</summary>
+    private static void AddStreams(List<string> args, string videoFilter, ExportOptions o, AudioMix? audio)
+    {
+        if (audio is not { Sources.Count: > 0 } mix)
+        {
+            args.AddRange(["-vf", videoFilter, "-an"]);
+            return;
+        }
+        foreach (var source in mix.Sources)
+            args.AddRange(["-i", source.Path]);
+        args.AddRange(["-filter_complex", $"[0:v]{videoFilter}[v];{AudioGraph(o, mix)}", "-map", "[v]", "-map", "[a]"]);
+        args.AddRange(["-c:a", "aac", "-b:a", "160k", "-ar", "48000"]);
     }
 
     private static string GifFilters(GifOptions o)
@@ -116,17 +133,7 @@ public static class ExportCommand
         var filter = Invariant($"fps={o.Fps},{scale},format=yuv420p");
 
         var args = Prefix(o);
-        if (o.Audio is { Sources.Count: > 0 } audio)
-        {
-            foreach (var source in audio.Sources)
-                args.AddRange(["-i", source.Path]);
-            args.AddRange(["-filter_complex", $"[0:v]{filter}[v];{AudioGraph(o, audio)}", "-map", "[v]", "-map", "[a]"]);
-            args.AddRange(["-c:a", "aac", "-b:a", "160k", "-ar", "48000"]);
-        }
-        else
-        {
-            args.AddRange(["-vf", filter, "-an"]);
-        }
+        AddStreams(args, filter, o, o.Audio);
         args.AddRange(["-c:v", "libx264", "-preset", "medium", "-crf", Invariant($"{o.Crf}")]);
         args.AddRange(["-movflags", "+faststart", o.OutputPath]);
         return args;
@@ -136,7 +143,7 @@ public static class ExportCommand
     /// Schneidet jede Spur im Filter passend zum Bild, denn -ss und -t gelten nur für das Master.
     /// Am Ende wird genau auf die Länge des Bildes aufgefüllt oder gekürzt.
     /// </summary>
-    private static string AudioGraph(Mp4Options o, AudioMix audio)
+    private static string AudioGraph(ExportOptions o, AudioMix audio)
     {
         var length = o.OutputDuration(audio.MasterDuration);
         var trimStart = o.TrimStart ?? 0;

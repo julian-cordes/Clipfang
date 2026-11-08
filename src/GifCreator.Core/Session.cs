@@ -81,6 +81,7 @@ public sealed class AppSettings
     public int SystemVolumePercent { get; set; } = 100;
     public int MicVolumePercent { get; set; } = 100;
     public int AudioOffsetMs { get; set; }
+    public bool PreviewAudio { get; set; }
     public double? MainWindowLeft { get; set; }
     public double? MainWindowTop { get; set; }
 

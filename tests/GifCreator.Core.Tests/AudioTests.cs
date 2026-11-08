@@ -134,6 +134,17 @@ public class AudioTests
     }
 
     [Fact]
+    public void Proxy_with_tracks_carries_the_mixed_sound()
+    {
+        var args = ExportCommand.Build(new ProxyOptions("m", "p.mp4", 320, 240) { Audio = Mix(-0.5) });
+
+        Assert.Contains("scale=320:240", After(args, "-filter_complex"));
+        Assert.Contains("atrim=start=0.5:end=10.5", After(args, "-filter_complex"));
+        Assert.Equal("aac", After(args, "-c:a"));
+        Assert.DoesNotContain("-an", args);
+    }
+
+    [Fact]
     public void Tracks_survive_a_round_trip_through_the_session_file()
     {
         var dir = Directory.CreateTempSubdirectory("gifcreator-session-").FullName;

@@ -252,6 +252,19 @@ public sealed class ExportIntegrationTests : IDisposable
     }
 
     [Fact]
+    public async Task Proxy_with_sound_stays_as_long_as_the_master()
+    {
+        var mix = new AudioMix([new AudioSource(CreateBeepWav("a.wav", 2, 0.5), 0.2, 1)], 0, 3.0);
+        var output = Path_("p.mp4");
+
+        await Exporter.RunAsync(_tool, new ProxyOptions(CreateMaster(), output, 320, 240) { Audio = mix });
+
+        var r = Probe(output);
+        Assert.Equal(1, r.Audio);
+        Assert.InRange(r.Duration, 2.95, 3.05);
+    }
+
+    [Fact]
     public async Task Two_tracks_mix_into_one_stream_with_estimate()
     {
         var mix = new AudioMix([new AudioSource(CreateBeepWav("a.wav", 3, 0.5), 0, 1), new AudioSource(CreateBeepWav("b.wav", 3, 1.5), 0, 0.5)], 0, 3.0);

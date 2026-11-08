@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.IO;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Media.Animation;
 using System.Windows.Threading;
 using GifCreator.App.Interop;
 using GifCreator.Core;
@@ -100,6 +101,12 @@ public partial class EditorWindow : Window
         OffsetSlider.Value = _settings.AudioOffsetMs;
         UpdateAudioLabels();
 
+        PreviewAudioCheck.Visibility = _tracks.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+        PreviewAudioCheck.IsChecked = _settings.PreviewAudio;
+        Preview.IsMuted = !_settings.PreviewAudio;
+        PreviewAudioCheck.Checked += PreviewAudio_Changed;
+        PreviewAudioCheck.Unchecked += PreviewAudio_Changed;
+
         SystemVolumeSlider.ValueChanged += Audio_Changed;
         MicVolumeSlider.ValueChanged += Audio_Changed;
         OffsetSlider.ValueChanged += Audio_Changed;
@@ -122,20 +129,32 @@ public partial class EditorWindow : Window
         ScheduleEstimate();
     }
 
+    private void PreviewAudio_Changed(object sender, RoutedEventArgs e)
+    {
+        var on = PreviewAudioCheck.IsChecked == true;
+        Preview.IsMuted = !on;
+        _settings.PreviewAudio = on;
+        _settings.Save();
+    }
+
+    private AudioSource SourceFor(AudioTrackInfo track, double volume) =>
+        new(Path.Combine(_session.Directory, track.FileName), track.StartSeconds, volume);
+
     /// <summary>Tonspuren für den Export; eine Spur mit 0 % entfällt ganz.</summary>
     private AudioMix? CurrentAudio()
     {
         if (Selected<ExportFormat>(FormatBox) != ExportFormat.Mp4)
             return null;
         var sources = _tracks
-            .Select(t => new AudioSource(
-                Path.Combine(_session.Directory, t.FileName),
-                t.StartSeconds,
-                (t.Name == "system" ? SystemVolumeSlider.Value : MicVolumeSlider.Value) / 100))
+            .Select(t => SourceFor(t, (t.Name == "system" ? SystemVolumeSlider.Value : MicVolumeSlider.Value) / 100))
             .Where(s => s.Volume > 0)
             .ToList();
         return sources.Count > 0 ? new AudioMix(sources, OffsetSlider.Value / 1000, _media!.Duration) : null;
     }
+
+    /// <summary>Die Vorschau wird nur einmal erzeugt und enthält deshalb den Originalton ohne Regler-Einstellungen.</summary>
+    private AudioMix? ProxyAudio(double duration) =>
+        _tracks.Count > 0 ? new AudioMix(_tracks.Select(t => SourceFor(t, 1)).ToList(), 0, duration) : null;
 
     /// <summary>Ein unbekannter Wert aus den Einstellungen fällt auf den ersten Eintrag zurück.</summary>
     private static void Select<T>(ComboBox box, T value)
@@ -209,7 +228,8 @@ public partial class EditorWindow : Window
                 var (width, height) = ExportCommand.ProxySize(media.Width, media.Height);
                 var progress = new Progress<TimeSpan>(done =>
                     StatusLabel.Text = $"Vorschau wird erstellt… {Math.Min(100, done.TotalSeconds / media.Duration * 100):0} %");
-                await Exporter.RunAsync(_tool, new ProxyOptions(_session.MasterPath, _session.ProxyPath, width, height), progress, _lifetime.Token);
+                var proxy = new ProxyOptions(_session.MasterPath, _session.ProxyPath, width, height) { Audio = ProxyAudio(media.Duration) };
+                await Exporter.RunAsync(_tool, proxy, progress, _lifetime.Token);
             }
 
             Preview.Source = new Uri(_session.ProxyPath);
@@ -431,6 +451,8 @@ public partial class EditorWindow : Window
 
         // GIF: Der Palettendurchgang meldet keinen Fortschritt, bis zum zweiten Durchgang läuft der Balken unbestimmt.
         ExportProgress.IsIndeterminate = true;
+        ExportProgress.Value = 0;
+        ProgressLabel.Text = options is GifOptions ? "Farbpalette wird berechnet…" : "Export startet…";
         var total = options.OutputDuration(_media!.Duration);
         var progress = new Progress<TimeSpan>(done =>
         {
@@ -439,7 +461,7 @@ public partial class EditorWindow : Window
             var percent = Math.Min(100, done.TotalSeconds / total * 100);
             ExportProgress.IsIndeterminate = false;
             ExportProgress.Value = percent;
-            StatusLabel.Text = $"Exportiere… {percent:0} %";
+            ProgressLabel.Text = $"{percent:0} %";
         });
 
         try
@@ -448,7 +470,9 @@ public partial class EditorWindow : Window
             await Exporter.RunAsync(_tool, options, progress, cts.Token);
             _lastExport = options.OutputPath;
             ShowFileButton.Visibility = Visibility.Visible;
-            StatusLabel.Text = $"Gespeichert: {Path.GetFileName(options.OutputPath)} ({FormatSize(new FileInfo(options.OutputPath).Length)})";
+            var saved = $"{Path.GetFileName(options.OutputPath)} ({FormatSize(new FileInfo(options.OutputPath).Length)})";
+            StatusLabel.Text = $"Gespeichert: {saved}";
+            ShowDoneBanner(saved);
         }
         catch (OperationCanceledException)
         {
@@ -472,11 +496,33 @@ public partial class EditorWindow : Window
     private void SetExporting(bool exporting)
     {
         EditPanel.IsEnabled = ExportButton.IsEnabled = !exporting;
-        ExportProgress.Visibility = exporting ? Visibility.Visible : Visibility.Collapsed;
+        ProgressArea.Visibility = exporting ? Visibility.Visible : Visibility.Collapsed;
         CancelButton.Visibility = exporting ? Visibility.Visible : Visibility.Collapsed;
         if (exporting)
+        {
             ShowFileButton.Visibility = Visibility.Collapsed;
+            HideDoneBanner();
+        }
         ExportRunningChanged?.Invoke(exporting);
+    }
+
+    /// <summary>Blendet die Erfolgsmeldung über der Vorschau ein und nach einigen Sekunden wieder aus.</summary>
+    private void ShowDoneBanner(string file)
+    {
+        DoneFileLabel.Text = file;
+        DoneBanner.Visibility = Visibility.Visible;
+        var fade = new DoubleAnimationUsingKeyFrames();
+        fade.KeyFrames.Add(new LinearDoubleKeyFrame(1, KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(150))));
+        fade.KeyFrames.Add(new LinearDoubleKeyFrame(1, KeyTime.FromTimeSpan(TimeSpan.FromSeconds(4))));
+        fade.KeyFrames.Add(new LinearDoubleKeyFrame(0, KeyTime.FromTimeSpan(TimeSpan.FromSeconds(4.6))));
+        fade.Completed += (_, _) => { if (DoneBanner.Opacity == 0) DoneBanner.Visibility = Visibility.Collapsed; };
+        DoneBanner.BeginAnimation(OpacityProperty, fade);
+    }
+
+    private void HideDoneBanner()
+    {
+        DoneBanner.BeginAnimation(OpacityProperty, null);
+        DoneBanner.Visibility = Visibility.Collapsed;
     }
 
     private void Cancel_Click(object sender, RoutedEventArgs e) => _exportCts?.Cancel();
