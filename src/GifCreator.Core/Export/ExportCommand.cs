@@ -32,13 +32,25 @@ public sealed record Mp4Options(string InputPath, string OutputPath) : ExportOpt
 
 public static class ExportCommand
 {
-    public static List<string> Build(ExportOptions options) => options switch
+    /// <summary>Der letzte Durchgang, also der, der die Zieldatei schreibt.</summary>
+    public static List<string> Build(ExportOptions options) => Steps(options)[^1];
+
+    /// <summary>
+    /// Alle ffmpeg-Aufrufe in Reihenfolge. GIF braucht zwei: In einem einzigen Filtergraphen müsste paletteuse
+    /// auf das Ende von palettegen warten und ffmpeg alle Bilder im Speicher halten (gemessen 7,4 GB bei 60 s Full HD).
+    /// </summary>
+    public static IReadOnlyList<List<string>> Steps(ExportOptions options) => options switch
     {
-        GifOptions gif => BuildGif(gif),
-        Mp4Options mp4 => BuildMp4(mp4),
-        ProxyOptions proxy => BuildProxy(proxy),
+        GifOptions gif => [BuildPalette(gif), BuildGif(gif)],
+        Mp4Options mp4 => [BuildMp4(mp4)],
+        ProxyOptions proxy => [BuildProxy(proxy)],
         _ => throw new ArgumentOutOfRangeException(nameof(options)),
     };
+
+    /// <summary>Zwischendatei des Exports, die danach entfernt werden muss, oder null.</summary>
+    public static string? TempFile(ExportOptions options) => options is GifOptions gif ? PalettePath(gif) : null;
+
+    private static string PalettePath(GifOptions o) => o.OutputPath + ".palette.png";
 
     /// <summary>
     /// Maße der Vorschau: Die längere Seite höchstens 1280, die kürzere mindestens 48 Pixel,
@@ -62,13 +74,26 @@ public static class ExportCommand
         return args;
     }
 
-    private static List<string> BuildGif(GifOptions o)
+    private static string GifFilters(GifOptions o)
     {
         var scale = o.MaxWidth is { } w ? Invariant($",scale='min({w},iw)':-1:flags=lanczos") : "";
-        var graph = Invariant($"[0:v]fps={o.Fps}{scale},split[a][b];[a]palettegen=max_colors={o.MaxColors}:stats_mode=diff[p];[b][p]paletteuse=dither={o.Dither}:diff_mode=rectangle[out]");
+        return Invariant($"fps={o.Fps}{scale}");
+    }
+
+    private static List<string> BuildPalette(GifOptions o)
+    {
+        var args = Prefix(o);
+        args.AddRange(["-vf", Invariant($"{GifFilters(o)},palettegen=max_colors={o.MaxColors}:stats_mode=diff")]);
+        args.AddRange(["-frames:v", "1", "-update", "1", PalettePath(o)]);
+        return args;
+    }
+
+    private static List<string> BuildGif(GifOptions o)
+    {
+        var graph = Invariant($"[0:v]{GifFilters(o)}[v];[v][1:v]paletteuse=dither={o.Dither}:diff_mode=rectangle[out]");
 
         var args = Prefix(o);
-        args.AddRange(["-filter_complex", graph, "-map", "[out]"]);
+        args.AddRange(["-i", PalettePath(o), "-filter_complex", graph, "-map", "[out]"]);
         // GIF: 0 = endlos, -1 = einmal abspielen.
         args.AddRange(["-loop", o.Loop ? "0" : "-1", "-f", "gif", o.OutputPath]);
         return args;

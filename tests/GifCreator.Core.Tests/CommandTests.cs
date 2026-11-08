@@ -44,16 +44,45 @@ public class CommandTests
     }
 
     [Fact]
-    public void Gif_uses_two_step_palette_and_loops_by_default()
+    public void Gif_uses_two_passes_and_loops_by_default()
     {
-        var args = ExportCommand.Build(new GifOptions("m.mkv", "o.gif") { Fps = 12, MaxWidth = 480 });
-        var graph = After(args, "-filter_complex");
+        var steps = ExportCommand.Steps(new GifOptions("m.mkv", "o.gif") { Fps = 12, MaxWidth = 480 });
 
+        Assert.Equal(2, steps.Count);
+        var palette = After(steps[0], "-vf");
+        Assert.Contains("fps=12", palette);
+        Assert.Contains("min(480,iw)", palette);
+        Assert.Contains("palettegen=max_colors=256:stats_mode=diff", palette);
+        Assert.Equal("o.gif.palette.png", steps[0][^1]);
+
+        var graph = After(steps[1], "-filter_complex");
         Assert.Contains("fps=12", graph);
         Assert.Contains("min(480,iw)", graph);
-        Assert.Contains("palettegen=max_colors=256:stats_mode=diff", graph);
-        Assert.Contains("paletteuse=dither=sierra2_4a:diff_mode=rectangle", graph);
-        Assert.Equal("0", After(args, "-loop"));
+        Assert.Contains("[v][1:v]paletteuse=dither=sierra2_4a:diff_mode=rectangle", graph);
+        Assert.DoesNotContain("palettegen", graph);
+        Assert.Contains("o.gif.palette.png", steps[1]);
+        Assert.Equal("0", After(steps[1], "-loop"));
+    }
+
+    [Fact]
+    public void Gif_trim_applies_identically_to_both_passes()
+    {
+        var steps = ExportCommand.Steps(new GifOptions("m.mkv", "o.gif") { TrimStart = 1.5, TrimEnd = 4.25 });
+
+        foreach (var step in steps)
+        {
+            Assert.Equal("1.5", After(step, "-ss"));
+            Assert.Equal("2.75", After(step, "-t"));
+        }
+    }
+
+    [Fact]
+    public void Mp4_needs_a_single_pass_without_temp_file()
+    {
+        var options = new Mp4Options("m.mkv", "o.mp4");
+
+        Assert.Single(ExportCommand.Steps(options));
+        Assert.Null(ExportCommand.TempFile(options));
     }
 
     [Fact]

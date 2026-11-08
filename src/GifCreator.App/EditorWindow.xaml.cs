@@ -371,7 +371,7 @@ public partial class EditorWindow : Window
         PausePreview();
         SetExporting(true);
 
-        // GIF: Die Palette entsteht erst am Ende des Eingangs, bis dahin steht der Fortschritt auf 0.
+        // GIF: Der Palettendurchgang meldet keinen Fortschritt, bis zum zweiten Durchgang läuft der Balken unbestimmt.
         ExportProgress.IsIndeterminate = true;
         var total = options.OutputDuration(_media!.Duration);
         var progress = new Progress<TimeSpan>(done =>

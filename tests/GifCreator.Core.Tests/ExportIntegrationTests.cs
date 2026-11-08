@@ -196,6 +196,34 @@ public sealed class ExportIntegrationTests : IDisposable
     }
 
     [Fact]
+    public async Task Successful_gif_export_removes_the_palette()
+    {
+        var options = new GifOptions(CreateMaster(), Path_("o.gif"));
+
+        await Exporter.RunAsync(_tool, options);
+
+        Assert.True(File.Exists(options.OutputPath));
+        Assert.False(File.Exists(ExportCommand.TempFile(options)));
+    }
+
+    [Fact]
+    public async Task Cancel_during_the_second_gif_pass_removes_palette_and_output()
+    {
+        var master = Path_("long.mkv");
+        Run(_tool.FfmpegPath, "-hide_banner", "-y", "-loglevel", "error", "-f", "lavfi", "-i", "testsrc2=s=1280x720:r=30:d=40",
+            "-pix_fmt", "yuv444p", "-c:v", "libx264", "-preset", "ultrafast", "-qp", "0", master);
+        var options = new GifOptions(master, Path_("o.gif"));
+        using var cts = new CancellationTokenSource();
+        // Nur der letzte Durchgang meldet Fortschritt, die Palette liegt dann also schon auf der Platte.
+        var progress = new Progress<TimeSpan>(_ => cts.Cancel());
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => Exporter.RunAsync(_tool, options, progress, cts.Token));
+
+        Assert.False(File.Exists(options.OutputPath));
+        Assert.False(File.Exists(ExportCommand.TempFile(options)));
+    }
+
+    [Fact]
     public async Task Small_region_falls_back_to_a_working_encoder()
     {
         // NVENC lehnt 40x30 ab, die Auswahl muss trotzdem einen Encoder liefern, der funktioniert.

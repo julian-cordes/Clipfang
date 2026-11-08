@@ -293,16 +293,21 @@ public partial class MainWindow : Window
             return;
 
         var editor = new EditorWindow(_tool, _lastSession, _settings) { Owner = this };
-        editor.ExportRunningChanged += running => RecordButton.IsEnabled = !running;
+        editor.ExportRunningChanged += running => UpdateRecordAfterEditor(!running);
         editor.Closed += (_, _) =>
         {
             _editor = null;
-            // Nur zurücksetzen, wenn gerade keine neue Aufnahme startet oder läuft.
-            if (_capture is null && StopButton.IsEnabled == false && SourceBox.IsEnabled)
-                RecordButton.IsEnabled = true;
+            UpdateRecordAfterEditor(true);
         };
         _editor = editor;
         editor.Show();
+    }
+
+    /// <summary>Während eine neue Aufnahme startet oder läuft, darf das Editorfenster den Knopf nicht wieder freigeben.</summary>
+    private void UpdateRecordAfterEditor(bool enabled)
+    {
+        if (_capture is null && SourceBox.IsEnabled)
+            RecordButton.IsEnabled = enabled;
     }
 
     private async void OnClosing(object? sender, System.ComponentModel.CancelEventArgs e)
