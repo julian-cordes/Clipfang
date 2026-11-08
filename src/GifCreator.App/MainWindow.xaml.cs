@@ -140,6 +140,7 @@ public partial class MainWindow : Window
         StatusLabel.Text = "Fenster anklicken. Esc oder Rechtsklick bricht ab.";
 
         // Auch im Monitormodus zeigt der Rahmen beim Überfahren, was aufgenommen würde.
+        _frame.Topmost = true;
         _frame.Show();
         var overlay = new WindowPickOverlay();
         overlay.Hovered += bounds =>
@@ -150,6 +151,7 @@ public partial class MainWindow : Window
         overlay.Finished += bounds =>
         {
             var target = bounds is { } b ? RegionResolver.Resolve(b, DxgiOutputs.Enumerate()) : null;
+            _frame.Topmost = _editor is null;
             if (target is null)
             {
                 _frame.SetRegion(frameBefore);
@@ -292,14 +294,18 @@ public partial class MainWindow : Window
         if (_tool is null || _lastSession is null)
             return;
 
-        var editor = new EditorWindow(_tool, _lastSession, _settings) { Owner = this };
+        // Ohne Owner, sonst holt das Editorfenster das Hauptfenster mit nach vorn.
+        var editor = new EditorWindow(_tool, _lastSession, _settings);
         editor.ExportRunningChanged += running => UpdateRecordAfterEditor(!running);
         editor.Closed += (_, _) =>
         {
             _editor = null;
+            _frame.Topmost = true;
             UpdateRecordAfterEditor(true);
         };
         _editor = editor;
+        // Der Rahmen liegt nur vor und während einer Aufnahme über allem.
+        _frame.Topmost = false;
         editor.Show();
     }
 
