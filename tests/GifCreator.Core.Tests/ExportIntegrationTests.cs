@@ -195,6 +195,75 @@ public sealed class ExportIntegrationTests : IDisposable
         Assert.False(File.Exists(output));
     }
 
+    /// <summary>WAV mit Stille und einem 1-kHz-Ton von 0,2 s ab der Sekunde <paramref name="beepAt"/>.</summary>
+    private string CreateBeepWav(string name, double seconds, double beepAt)
+    {
+        var path = Path_(name);
+        var expr = FormattableString.Invariant($"if(between(t,{beepAt},{beepAt + 0.2}),0.5*sin(2*PI*1000*t),0)");
+        Run(_tool.FfmpegPath, "-hide_banner", "-y", "-loglevel", "error", "-f", "lavfi", "-i",
+            FormattableString.Invariant($"aevalsrc='{expr}':s=48000:d={seconds}"), path);
+        return path;
+    }
+
+    /// <summary>Zeitpunkt, an dem nach der ersten Stille der erste Ton beginnt.</summary>
+    private double FirstSoundAt(string file)
+    {
+        var psi = new ProcessStartInfo(_tool.FfmpegPath) { UseShellExecute = false, RedirectStandardError = true, RedirectStandardOutput = true, CreateNoWindow = true };
+        foreach (var arg in new[] { "-hide_banner", "-i", file, "-af", "silencedetect=noise=-30dB:d=0.05", "-f", "null", "-" })
+            psi.ArgumentList.Add(arg);
+        using var p = Process.Start(psi)!;
+        p.StandardOutput.ReadToEndAsync();
+        var log = p.StandardError.ReadToEnd();
+        p.WaitForExit();
+        const string marker = "silence_end: ";
+        var start = log.IndexOf(marker, StringComparison.Ordinal);
+        Assert.True(start >= 0, log);
+        return double.Parse(log[(start + marker.Length)..].Split(' ', '|')[0], CultureInfo.InvariantCulture);
+    }
+
+    [Fact]
+    public async Task Beep_lands_at_the_expected_time_after_shift_and_trim()
+    {
+        // Die WAV beginnt 0,5 s vor dem Bild, der Ton liegt also auf dem Master bei 2,0 - 0,5 = 1,5 s.
+        var wav = CreateBeepWav("a.wav", 5, beepAt: 2.0);
+        var mix = new AudioMix([new AudioSource(wav, -0.5, 1)], 0, 3.0);
+        var output = Path_("o.mp4");
+
+        await Exporter.RunAsync(_tool, new Mp4Options(CreateMaster(), output) { TrimStart = 1, TrimEnd = 3, Audio = mix });
+
+        var r = Probe(output);
+        Assert.Equal(1, r.Audio);
+        Assert.InRange(r.Duration, 1.95, 2.05);
+        Assert.InRange(FirstSoundAt(output), 0.5 - 0.05, 0.5 + 0.05);
+    }
+
+    [Fact]
+    public async Task Audio_starting_late_is_delayed_and_padded_to_the_video()
+    {
+        var wav = CreateBeepWav("a.wav", 1, beepAt: 0.2);
+        var mix = new AudioMix([new AudioSource(wav, 1.0, 1)], 0, 3.0);
+        var output = Path_("o.mp4");
+
+        await Exporter.RunAsync(_tool, new Mp4Options(CreateMaster(), output) { Audio = mix });
+
+        var r = Probe(output);
+        Assert.InRange(r.Duration, 2.9, 3.1);
+        Assert.InRange(FirstSoundAt(output), 1.2 - 0.05, 1.2 + 0.05);
+    }
+
+    [Fact]
+    public async Task Two_tracks_mix_into_one_stream_with_estimate()
+    {
+        var mix = new AudioMix([new AudioSource(CreateBeepWav("a.wav", 3, 0.5), 0, 1), new AudioSource(CreateBeepWav("b.wav", 3, 1.5), 0, 0.5)], 0, 3.0);
+        var options = new Mp4Options(CreateMaster(), Path_("o.mp4")) { Audio = mix };
+
+        var estimate = await SizeEstimator.EstimateAsync(_tool, options, 3.0, Path_("estimate"));
+        await Exporter.RunAsync(_tool, options);
+
+        Assert.Equal(1, Probe(options.OutputPath).Audio);
+        Assert.True(estimate > 0);
+    }
+
     [Fact]
     public async Task Successful_gif_export_removes_the_palette()
     {

@@ -9,7 +9,7 @@ public sealed record ExportChoice(ExportFormat Format, int Fps, int? MaxWidth, E
 {
     public string Extension => Format == ExportFormat.Gif ? ".gif" : ".mp4";
 
-    public ExportOptions ToOptions(string inputPath, string outputPath, double start, double end, double duration)
+    public ExportOptions ToOptions(string inputPath, string outputPath, double start, double end, double duration, AudioMix? audio = null)
     {
         // Ein Schnitt, der praktisch alles behält, soll keinen Sprung im Befehl auslösen.
         var trimStart = start > TrimRange.HalfFrame ? start : (double?)null;
@@ -24,6 +24,7 @@ public sealed record ExportChoice(ExportFormat Format, int Fps, int? MaxWidth, E
                 TrimStart = trimStart,
                 TrimEnd = trimEnd,
                 Crf = Quality switch { ExportQuality.High => 20, ExportQuality.Medium => 24, _ => 28 },
+                Audio = audio,
             };
         }
 

@@ -4,6 +4,7 @@ using System.Windows;
 using System.Windows.Threading;
 using GifCreator.App.Interop;
 using GifCreator.Core;
+using GifCreator.Core.Audio;
 using GifCreator.Core.Capture;
 
 namespace GifCreator.App;
@@ -12,8 +13,9 @@ public partial class MainWindow : Window
 {
     private readonly AppSettings _settings = AppSettings.Load();
     private readonly RegionFrameWindow _frame = new();
-    private readonly DispatcherTimer _clock = new() { Interval = TimeSpan.FromMilliseconds(250) };
+    private readonly DispatcherTimer _clock = new() { Interval = TimeSpan.FromMilliseconds(100) };
     private readonly Stopwatch _elapsed = new();
+    private readonly List<WasapiTrackRecorder> _recorders = [];
 
     private FfmpegTool? _tool;
     private FfmpegCapture? _capture;
@@ -21,31 +23,72 @@ public partial class MainWindow : Window
     private TimeSpan _lastDuration;
     private EditorWindow? _editor;
     private bool _syncingSource;
+    private bool _syncingAudio;
     private PixelRect? _monitorRegion;
+
+    private sealed record DeviceOption(string Name, string? Id);
 
     public MainWindow()
     {
         InitializeComponent();
+        ShowActivated = !AppPaths.NoActivate;
+        RestorePosition();
         SourceInitialized += (_, _) => NativeMethods.ExcludeFromCapture(this);
         Loaded += OnLoaded;
         Closing += OnClosing;
-        _clock.Tick += (_, _) => TimeLabel.Text = $"{_elapsed.Elapsed:mm\\:ss}";
+        _clock.Tick += (_, _) => OnClockTick();
         _frame.RegionChanged += SaveRegion;
         _frame.RegionChanged += SyncSourceBox;
     }
 
+    /// <summary>Stellt die letzte Position nur wieder her, wenn sie noch auf einem Monitor liegt.</summary>
+    private void RestorePosition()
+    {
+        if (_settings.MainWindowLeft is not { } left || _settings.MainWindowTop is not { } top)
+            return;
+        if (DxgiOutputs.Enumerate().Any(o => left >= o.Bounds.X && left < o.Bounds.Right && top >= o.Bounds.Y && top < o.Bounds.Bottom))
+        {
+            Left = left;
+            Top = top;
+        }
+    }
+
+    private void SavePosition()
+    {
+        if (WindowState != WindowState.Normal)
+            return;
+        _settings.MainWindowLeft = Left;
+        _settings.MainWindowTop = Top;
+        _settings.Save();
+    }
+
+    private void OnClockTick()
+    {
+        TimeLabel.Text = $"{_elapsed.Elapsed:mm\\:ss}";
+        foreach (var recorder in _recorders)
+            (recorder.Name == "system" ? SystemLevel : MicLevel).Value = recorder.TakePeak();
+    }
+
     private void OnLoaded(object sender, RoutedEventArgs e)
     {
+        var outputs = DxgiOutputs.Enumerate();
+        var saved = _settings.LastRegion is { } last && RegionResolver.Resolve(last, outputs) is not null ? last : (PixelRect?)null;
+        var initial = saved is { } s && !outputs.Any(o => o.Bounds == s) ? s : DefaultRegion();
+
+        // Vor dem Anzeigen hinsetzen, sonst blitzt der Rahmen kurz an der Standardposition auf.
+        _frame.Left = initial.X;
+        _frame.Top = initial.Y;
         _frame.Show();
-        _frame.SetRegion(DefaultRegion());
-        if (_settings.LastRegion is { } saved && RegionResolver.Resolve(saved, DxgiOutputs.Enumerate()) is not null)
-            ApplyRegion(saved);
+        _frame.SetRegion(initial);
+        if (saved is { } region)
+            ApplyRegion(region);
 
         // Erst nach dem Setzen verbinden, sonst schriebe schon das Laden die Einstellungen zurück.
         MouseCheck.IsChecked = _settings.DrawMouse;
         MouseCheck.Checked += MouseCheck_Changed;
         MouseCheck.Unchecked += MouseCheck_Changed;
         RebuildSourceBox();
+        SetupAudioControls();
 
         _tool = FfmpegTool.Locate(_settings.FfmpegPath);
         if (_tool is null)
@@ -181,7 +224,99 @@ public partial class MainWindow : Window
     }
 
     private void SetSourceControlsEnabled(bool enabled) =>
-        SourceBox.IsEnabled = PickWindowButton.IsEnabled = MouseCheck.IsEnabled = enabled;
+        SourceBox.IsEnabled = PickWindowButton.IsEnabled = MouseCheck.IsEnabled =
+            SystemAudioCheck.IsEnabled = SystemDeviceBox.IsEnabled = MicCheck.IsEnabled = MicDeviceBox.IsEnabled = enabled;
+
+    private void SetupAudioControls()
+    {
+        SystemAudioCheck.IsChecked = _settings.RecordSystemAudio;
+        MicCheck.IsChecked = _settings.RecordMicrophone;
+        FillDevices(SystemDeviceBox, loopback: true, _settings.SystemAudioDevice);
+        FillDevices(MicDeviceBox, loopback: false, _settings.MicrophoneDevice);
+
+        foreach (var check in new[] { SystemAudioCheck, MicCheck })
+        {
+            check.Checked += (_, _) => SaveAudioChoice();
+            check.Unchecked += (_, _) => SaveAudioChoice();
+        }
+        SystemDeviceBox.SelectionChanged += (_, _) => SaveAudioChoice();
+        MicDeviceBox.SelectionChanged += (_, _) => SaveAudioChoice();
+    }
+
+    /// <summary>„Standardgerät“ folgt der Windows-Einstellung und ist deshalb immer der erste Eintrag.</summary>
+    private void FillDevices(System.Windows.Controls.ComboBox box, bool loopback, string? selectedId)
+    {
+        var options = new List<DeviceOption> { new("Standardgerät", null) };
+        try
+        {
+            options.AddRange(AudioDevices.Enumerate(loopback).Select(d => new DeviceOption(d.Name, d.Id)));
+        }
+        catch (System.Runtime.InteropServices.COMException)
+        {
+            // Ohne Audiodienst bleibt nur der Standardeintrag; beim Start kommt dann eine klare Meldung.
+        }
+        _syncingAudio = true;
+        box.ItemsSource = options;
+        box.SelectedItem = options.FirstOrDefault(o => o.Id == selectedId) ?? options[0];
+        _syncingAudio = false;
+    }
+
+    /// <summary>Beim Öffnen neu einlesen, damit ein gerade angestecktes Gerät in der Liste steht.</summary>
+    private void DeviceBox_DropDownOpened(object? sender, EventArgs e)
+    {
+        var box = (System.Windows.Controls.ComboBox)sender!;
+        FillDevices(box, box == SystemDeviceBox, (box.SelectedItem as DeviceOption)?.Id);
+    }
+
+    private void SaveAudioChoice()
+    {
+        if (_syncingAudio)
+            return;
+        _settings.RecordSystemAudio = SystemAudioCheck.IsChecked == true;
+        _settings.RecordMicrophone = MicCheck.IsChecked == true;
+        _settings.SystemAudioDevice = (SystemDeviceBox.SelectedItem as DeviceOption)?.Id;
+        _settings.MicrophoneDevice = (MicDeviceBox.SelectedItem as DeviceOption)?.Id;
+        _settings.Save();
+    }
+
+    private async Task StartAudioAsync(RecordingSession session)
+    {
+        var requests = new List<AudioSourceRequest>();
+        if (SystemAudioCheck.IsChecked == true)
+            requests.Add(new AudioSourceRequest("system", true, _settings.SystemAudioDevice, session.SystemAudioPath));
+        if (MicCheck.IsChecked == true)
+            requests.Add(new AudioSourceRequest("mic", false, _settings.MicrophoneDevice, session.MicAudioPath));
+
+        foreach (var request in requests)
+        {
+            var recorder = new WasapiTrackRecorder(request);
+            _recorders.Add(recorder);
+            await recorder.StartAsync();
+        }
+    }
+
+    /// <summary>Beendet die Tonspuren und legt ihre Lage zum Bild in der Sitzung ab. Gibt Warnungen zurück.</summary>
+    private string StopAudio(RecordingSession? session, double videoZero)
+    {
+        var tracks = _recorders.Select(r => r.Stop(videoZero)).ToList();
+        _recorders.Clear();
+        SystemLevel.Value = MicLevel.Value = 0;
+        session?.SaveAudioTracks(tracks);
+        return string.Join(" ", tracks.Select(t => t.Error).OfType<string>());
+    }
+
+    /// <summary>Editor mittig auf dem Monitor des Hauptfensters, nicht dort, wo gerade die Maus steht.</summary>
+    private void CenterOnCurrentMonitor(Window window, double width, double height)
+    {
+        var scale = NativeMethods.DpiScale(this);
+        var own = new PixelRect((int)(Left * scale), (int)(Top * scale), (int)(ActualWidth * scale), (int)(ActualHeight * scale));
+        if (RegionResolver.Resolve(own, DxgiOutputs.Enumerate()) is not { } target)
+            return;
+        var monitor = target.Output.Bounds;
+        window.WindowStartupLocation = WindowStartupLocation.Manual;
+        window.Left = monitor.X / scale + (monitor.Width / scale - width) / 2;
+        window.Top = Math.Max(monitor.Y / scale, monitor.Y / scale + (monitor.Height / scale - height) / 2);
+    }
 
     private async void Record_Click(object sender, RoutedEventArgs e)
     {
@@ -212,6 +347,8 @@ public partial class MainWindow : Window
             var session = RecordingSession.Create();
             capture = new FfmpegCapture(_tool, new CaptureRequest(target, encoder, session.MasterPath, DrawMouse: _settings.DrawMouse));
             capture.Faulted += OnCaptureFaulted;
+            // Ton zuerst, damit er das erste Bild sicher einschließt. Der Überhang wird beim Export abgeschnitten.
+            await StartAudioAsync(session);
             await capture.StartAsync();
 
             _capture = capture;
@@ -225,6 +362,7 @@ public partial class MainWindow : Window
         }
         catch (Exception ex) when (ex is InvalidOperationException or IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception)
         {
+            StopAudio(null, 0);
             if (capture is not null)
                 await capture.DisposeAsync();
             ResetToIdle();
@@ -237,6 +375,7 @@ public partial class MainWindow : Window
         _clock.Stop();
         _elapsed.Stop();
         _capture = null;
+        StopAudio(null, 0);
         ResetToIdle();
         StatusLabel.Text = message;
     });
@@ -257,12 +396,18 @@ public partial class MainWindow : Window
         try
         {
             await capture.StopAsync();
+            // Der Ton läuft etwas nach, damit das letzte Bild nicht ohne Ton bleibt.
+            await Task.Delay(300);
+            var warnings = StopAudio(_lastSession, capture.VideoZeroSeconds);
             EditButton.IsEnabled = true;
-            StatusLabel.Text = $"Aufnahme fertig ({_lastDuration:mm\\:ss}).";
+            StatusLabel.Text = warnings.Length > 0
+                ? $"Aufnahme fertig ({_lastDuration:mm\\:ss}). Ton: {warnings}"
+                : $"Aufnahme fertig ({_lastDuration:mm\\:ss}).";
             OpenEditor();
         }
-        catch (InvalidOperationException ex)
+        catch (Exception ex) when (ex is InvalidOperationException or IOException or UnauthorizedAccessException)
         {
+            StopAudio(null, 0);
             StatusLabel.Text = ex.Message;
         }
         finally
@@ -296,6 +441,7 @@ public partial class MainWindow : Window
 
         // Ohne Owner, sonst holt das Editorfenster das Hauptfenster mit nach vorn.
         var editor = new EditorWindow(_tool, _lastSession, _settings);
+        CenterOnCurrentMonitor(editor, 720, 740);
         editor.ExportRunningChanged += running => UpdateRecordAfterEditor(!running);
         editor.Closed += (_, _) =>
         {
@@ -318,6 +464,7 @@ public partial class MainWindow : Window
 
     private async void OnClosing(object? sender, System.ComponentModel.CancelEventArgs e)
     {
+        SavePosition();
         if (_editor is { } editor)
         {
             // Erst alle Export-Prozesse beenden, sonst blieben sie und halbfertige Dateien zurück.
@@ -333,6 +480,7 @@ public partial class MainWindow : Window
             e.Cancel = true;
             _capture = null;
             _clock.Stop();
+            StopAudio(null, 0);
             await capture.DisposeAsync();
             Close();
             return;

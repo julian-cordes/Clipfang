@@ -1,4 +1,5 @@
 using System.Text.Json;
+using GifCreator.Core.Audio;
 using GifCreator.Core.Capture;
 using GifCreator.Core.Export;
 
@@ -15,6 +16,9 @@ public static class AppPaths
     public static string SessionsRoot => Path.Combine(DataRoot, "sessions");
     public static string SettingsFile => Path.Combine(DataRoot, "settings.json");
 
+    /// <summary>GIFCREATOR_NO_ACTIVATE=1: Fenster öffnen ohne Fokus, damit Testläufe die laufende Arbeit nicht stören.</summary>
+    public static bool NoActivate => Environment.GetEnvironmentVariable("GIFCREATOR_NO_ACTIVATE") == "1";
+
     /// <summary>Startordner des Speicherdialogs. Testläufe sollen nicht in den echten Videos-Ordner schreiben.</summary>
     public static string ExportFolder => ResolveExportFolder(
         Environment.GetEnvironmentVariable("GIFCREATOR_DATA_DIR"),
@@ -30,6 +34,25 @@ public sealed record RecordingSession(string Directory)
     public string MasterPath => Path.Combine(Directory, "master.mkv");
     public string ProxyPath => Path.Combine(Directory, "proxy.mp4");
     public string EstimateDirectory => Path.Combine(Directory, "estimate");
+    public string SystemAudioPath => Path.Combine(Directory, "system.wav");
+    public string MicAudioPath => Path.Combine(Directory, "mic.wav");
+    private string InfoPath => Path.Combine(Directory, "session.json");
+
+    public void SaveAudioTracks(IReadOnlyList<AudioTrackInfo> tracks) =>
+        File.WriteAllText(InfoPath, JsonSerializer.Serialize(tracks, new JsonSerializerOptions { WriteIndented = true }));
+
+    /// <summary>Tonspuren der Aufnahme. Ohne Datei oder bei Schaden: keine Tonspuren.</summary>
+    public IReadOnlyList<AudioTrackInfo> LoadAudioTracks()
+    {
+        try
+        {
+            return JsonSerializer.Deserialize<List<AudioTrackInfo>>(File.ReadAllText(InfoPath)) ?? [];
+        }
+        catch (Exception e) when (e is IOException or JsonException or UnauthorizedAccessException)
+        {
+            return [];
+        }
+    }
 
     public static RecordingSession Create(string? root = null)
     {
@@ -51,6 +74,15 @@ public sealed class AppSettings
     public int? ExportMaxWidth { get; set; }
     public ExportQuality ExportQuality { get; set; } = ExportQuality.High;
     public bool GifLoop { get; set; } = true;
+    public bool RecordSystemAudio { get; set; }
+    public bool RecordMicrophone { get; set; }
+    public string? SystemAudioDevice { get; set; }
+    public string? MicrophoneDevice { get; set; }
+    public int SystemVolumePercent { get; set; } = 100;
+    public int MicVolumePercent { get; set; } = 100;
+    public int AudioOffsetMs { get; set; }
+    public double? MainWindowLeft { get; set; }
+    public double? MainWindowTop { get; set; }
 
     private static readonly JsonSerializerOptions Options = new() { WriteIndented = true };
 

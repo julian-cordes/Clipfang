@@ -24,6 +24,16 @@
             <Button x:Name="PickWindowButton" Content="Fenster wählen" Click="PickWindow_Click" Padding="8,3" />
             <CheckBox x:Name="MouseCheck" Content="Mauszeiger" VerticalAlignment="Center" Margin="6,0,0,0" />
         </StackPanel>
+        <StackPanel Orientation="Horizontal" Margin="0,8,0,0">
+            <CheckBox x:Name="SystemAudioCheck" Content="Systemton" Width="86" VerticalAlignment="Center" />
+            <ComboBox x:Name="SystemDeviceBox" Width="250" DisplayMemberPath="Name" VerticalContentAlignment="Center" DropDownOpened="DeviceBox_DropDownOpened" />
+            <ProgressBar x:Name="SystemLevel" Width="90" Height="10" Margin="10,0,0,0" Maximum="1" />
+        </StackPanel>
+        <StackPanel Orientation="Horizontal" Margin="0,4,0,0">
+            <CheckBox x:Name="MicCheck" Content="Mikrofon" Width="86" VerticalAlignment="Center" />
+            <ComboBox x:Name="MicDeviceBox" Width="250" DisplayMemberPath="Name" VerticalContentAlignment="Center" DropDownOpened="DeviceBox_DropDownOpened" />
+            <ProgressBar x:Name="MicLevel" Width="90" Height="10" Margin="10,0,0,0" Maximum="1" />
+        </StackPanel>
         <TextBlock x:Name="StatusLabel" Text="Rahmen platzieren und aufnehmen." Margin="0,8,0,0" TextWrapping="Wrap" MaxWidth="440" HorizontalAlignment="Left" />
     </StackPanel>
 </Window>

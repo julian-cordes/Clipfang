@@ -5,6 +5,7 @@ using System.Windows.Controls;
 using System.Windows.Threading;
 using GifCreator.App.Interop;
 using GifCreator.Core;
+using GifCreator.Core.Audio;
 using GifCreator.Core.Export;
 using Microsoft.Win32;
 
@@ -21,6 +22,7 @@ public partial class EditorWindow : Window
     private readonly FfmpegTool _tool;
     private readonly RecordingSession _session;
     private readonly AppSettings _settings;
+    private readonly IReadOnlyList<AudioTrackInfo> _tracks;
     private readonly CancellationTokenSource _lifetime = new();
     private readonly DispatcherTimer _playTimer = new() { Interval = TimeSpan.FromMilliseconds(30) };
     private readonly DispatcherTimer _estimateTimer = new() { Interval = TimeSpan.FromMilliseconds(500) };
@@ -46,7 +48,9 @@ public partial class EditorWindow : Window
         _tool = tool;
         _session = session;
         _settings = settings;
+        _tracks = session.LoadAudioTracks().Where(t => t.Frames > 0).ToList();
         InitializeComponent();
+        ShowActivated = !AppPaths.NoActivate;
 
         SourceInitialized += (_, _) => NativeMethods.ExcludeFromCapture(this);
         Loaded += (_, _) => _prepareTask = PrepareAsync();
@@ -72,6 +76,7 @@ public partial class EditorWindow : Window
         Select(WidthBox, _settings.ExportMaxWidth);
         Select(QualityBox, _settings.ExportQuality);
         LoopCheck.IsChecked = _settings.GifLoop;
+        SetupAudio();
         ApplyFormatDefaults();
 
         // Erst nach dem Setzen verbinden, sonst schriebe schon das Laden die Einstellungen zurück.
@@ -81,6 +86,55 @@ public partial class EditorWindow : Window
         QualityBox.SelectionChanged += Choice_Changed;
         LoopCheck.Checked += Choice_Changed;
         LoopCheck.Unchecked += Choice_Changed;
+    }
+
+    private bool HasTrack(string name) => _tracks.Any(t => t.Name == name);
+
+    private void SetupAudio()
+    {
+        AudioPanel.Visibility = _tracks.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+        SystemVolumeRow.Visibility = HasTrack("system") ? Visibility.Visible : Visibility.Collapsed;
+        MicVolumeRow.Visibility = HasTrack("mic") ? Visibility.Visible : Visibility.Collapsed;
+        SystemVolumeSlider.Value = _settings.SystemVolumePercent;
+        MicVolumeSlider.Value = _settings.MicVolumePercent;
+        OffsetSlider.Value = _settings.AudioOffsetMs;
+        UpdateAudioLabels();
+
+        SystemVolumeSlider.ValueChanged += Audio_Changed;
+        MicVolumeSlider.ValueChanged += Audio_Changed;
+        OffsetSlider.ValueChanged += Audio_Changed;
+    }
+
+    private void UpdateAudioLabels()
+    {
+        SystemVolumeLabel.Text = $"{SystemVolumeSlider.Value:0} %";
+        MicVolumeLabel.Text = $"{MicVolumeSlider.Value:0} %";
+        OffsetLabel.Text = $"{OffsetSlider.Value:+0;-0;0} ms";
+    }
+
+    private void Audio_Changed(object sender, RoutedPropertyChangedEventArgs<double> e)
+    {
+        UpdateAudioLabels();
+        _settings.SystemVolumePercent = (int)SystemVolumeSlider.Value;
+        _settings.MicVolumePercent = (int)MicVolumeSlider.Value;
+        _settings.AudioOffsetMs = (int)OffsetSlider.Value;
+        _settings.Save();
+        ScheduleEstimate();
+    }
+
+    /// <summary>Tonspuren für den Export; eine Spur mit 0 % entfällt ganz.</summary>
+    private AudioMix? CurrentAudio()
+    {
+        if (Selected<ExportFormat>(FormatBox) != ExportFormat.Mp4)
+            return null;
+        var sources = _tracks
+            .Select(t => new AudioSource(
+                Path.Combine(_session.Directory, t.FileName),
+                t.StartSeconds,
+                (t.Name == "system" ? SystemVolumeSlider.Value : MicVolumeSlider.Value) / 100))
+            .Where(s => s.Volume > 0)
+            .ToList();
+        return sources.Count > 0 ? new AudioMix(sources, OffsetSlider.Value / 1000, _media!.Duration) : null;
     }
 
     /// <summary>Ein unbekannter Wert aus den Einstellungen fällt auf den ersten Eintrag zurück.</summary>
@@ -100,6 +154,10 @@ public partial class EditorWindow : Window
         Select(FpsBox, gif ? _settings.GifFps : _settings.Mp4Fps);
         _syncing = false;
         LoopCheck.IsEnabled = gif;
+        AudioPanel.IsEnabled = !gif;
+        var problems = string.Join(" ", _tracks.Select(t => t.Error).OfType<string>());
+        AudioHint.Text = gif && _tracks.Count > 0 ? "GIF hat keinen Ton. Für Ton MP4 wählen." : problems;
+        AudioHint.Visibility = AudioHint.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
     }
 
     private void Format_Changed(object sender, SelectionChangedEventArgs e)
@@ -133,7 +191,7 @@ public partial class EditorWindow : Window
         LoopCheck.IsChecked == true);
 
     private ExportOptions CurrentOptions(string outputPath) =>
-        CurrentChoice().ToOptions(_session.MasterPath, outputPath, StartSlider.Value, EndSlider.Value, _media!.Duration);
+        CurrentChoice().ToOptions(_session.MasterPath, outputPath, StartSlider.Value, EndSlider.Value, _media!.Duration, CurrentAudio());
 
     private async Task PrepareAsync()
     {

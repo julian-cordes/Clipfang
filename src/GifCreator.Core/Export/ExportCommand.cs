@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Text;
 
 namespace GifCreator.Core.Export;
 
@@ -28,7 +29,14 @@ public sealed record Mp4Options(string InputPath, string OutputPath) : ExportOpt
 {
     public int Fps { get; init; } = 30;
     public int Crf { get; init; } = 20;
+    public AudioMix? Audio { get; init; }
 }
+
+/// <summary>Eine Tonspur im Export. StartSeconds ist die Lage ihres ersten Samples auf der Zeitachse des Masters.</summary>
+public sealed record AudioSource(string Path, double StartSeconds, double Volume);
+
+/// <summary>Tonspuren eines Exports. OffsetSeconds positiv verschiebt den Ton nach hinten.</summary>
+public sealed record AudioMix(IReadOnlyList<AudioSource> Sources, double OffsetSeconds, double MasterDuration);
 
 public static class ExportCommand
 {
@@ -108,9 +116,50 @@ public static class ExportCommand
         var filter = Invariant($"fps={o.Fps},{scale},format=yuv420p");
 
         var args = Prefix(o);
-        args.AddRange(["-vf", filter, "-c:v", "libx264", "-preset", "medium", "-crf", Invariant($"{o.Crf}")]);
-        args.AddRange(["-movflags", "+faststart", "-an", o.OutputPath]);
+        if (o.Audio is { Sources.Count: > 0 } audio)
+        {
+            foreach (var source in audio.Sources)
+                args.AddRange(["-i", source.Path]);
+            args.AddRange(["-filter_complex", $"[0:v]{filter}[v];{AudioGraph(o, audio)}", "-map", "[v]", "-map", "[a]"]);
+            args.AddRange(["-c:a", "aac", "-b:a", "160k", "-ar", "48000"]);
+        }
+        else
+        {
+            args.AddRange(["-vf", filter, "-an"]);
+        }
+        args.AddRange(["-c:v", "libx264", "-preset", "medium", "-crf", Invariant($"{o.Crf}")]);
+        args.AddRange(["-movflags", "+faststart", o.OutputPath]);
         return args;
+    }
+
+    /// <summary>
+    /// Schneidet jede Spur im Filter passend zum Bild, denn -ss und -t gelten nur für das Master.
+    /// Am Ende wird genau auf die Länge des Bildes aufgefüllt oder gekürzt.
+    /// </summary>
+    private static string AudioGraph(Mp4Options o, AudioMix audio)
+    {
+        var length = o.OutputDuration(audio.MasterDuration);
+        var trimStart = o.TrimStart ?? 0;
+        var chains = new List<string>();
+        var labels = new StringBuilder();
+
+        for (var i = 0; i < audio.Sources.Count; i++)
+        {
+            var source = audio.Sources[i];
+            var from = trimStart - source.StartSeconds - audio.OffsetSeconds;
+            var to = from + length;
+            var cut = from > 0
+                ? $"atrim=start={Seconds(from)}:end={Seconds(to)},asetpts=PTS-STARTPTS"
+                : $"atrim=end={Seconds(Math.Max(0, to))},asetpts=PTS-STARTPTS,adelay={Invariant($"{Math.Round(-from * 1000):0}")}:all=1";
+            chains.Add($"[{i + 1}:a]aresample=48000,{cut},volume={Seconds(source.Volume)}[a{i}]");
+            labels.Append(Invariant($"[a{i}]"));
+        }
+
+        var fit = $"apad=whole_dur={Seconds(length)},atrim=end={Seconds(length)}[a]";
+        var final = audio.Sources.Count == 1
+            ? $"{labels}{fit}"
+            : Invariant($"{labels}amix=inputs={audio.Sources.Count}:duration=longest:normalize=0,{fit}");
+        return string.Join(';', chains.Append(final));
     }
 
     private static List<string> Prefix(ExportOptions o)
