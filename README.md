@@ -12,8 +12,8 @@ Die Oberfläche ist auf Deutsch.
 - **Vorschau und Schnitt:** Anfang und Ende bildgenau einstellen, Ton in der Vorschau zuschaltbar
 - **Export als GIF oder MP4:** Bildrate, Breite und Qualität einstellbar, Größenschätzung vorab, Fortschritt in Prozent und Abbruch
 - **Beim MP4:** Lautstärke je Tonspur und Ton-Versatz
-
-Geplant ist eine Klick-Markierung.
+- **Klick-Markierung:** auf Wunsch beim Export eingeblendete Ringe an jeder Klickstelle
+- **Schutz und Aufräumen:** Warnung bei wenig Speicherplatz, Aufnahmen älter als 7 Tage werden beim Start entfernt. Exportierte Dateien bleiben davon unberührt.
 
 ## Installation
 
@@ -35,6 +35,12 @@ Repository klonen und starten:
 git clone <repo-url>
 cd GIF-Creator
 dotnet run --project src\GifCreator.App
+```
+
+Oder als einzelne `.exe` bauen (.NET muss dann auf dem Zielrechner nicht installiert sein, ffmpeg weiterhin schon):
+
+```powershell
+dotnet publish src\GifCreator.App -c Release -r win-x64 --self-contained -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:EnableCompressionInSingleFile=true -o publish
 ```
 
 ## Benutzung

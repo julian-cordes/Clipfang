@@ -24,6 +24,7 @@ public partial class EditorWindow : Window
     private readonly RecordingSession _session;
     private readonly AppSettings _settings;
     private readonly IReadOnlyList<AudioTrackInfo> _tracks;
+    private readonly IReadOnlyList<MarkedClick> _clicks;
     private readonly CancellationTokenSource _lifetime = new();
     private readonly DispatcherTimer _playTimer = new() { Interval = TimeSpan.FromMilliseconds(30) };
     private readonly DispatcherTimer _estimateTimer = new() { Interval = TimeSpan.FromMilliseconds(500) };
@@ -50,6 +51,7 @@ public partial class EditorWindow : Window
         _session = session;
         _settings = settings;
         _tracks = session.LoadAudioTracks().Where(t => t.Frames > 0).ToList();
+        _clicks = session.LoadClicks();
         InitializeComponent();
         ShowActivated = !AppPaths.NoActivate;
 
@@ -77,6 +79,8 @@ public partial class EditorWindow : Window
         Select(WidthBox, _settings.ExportMaxWidth);
         Select(QualityBox, _settings.ExportQuality);
         LoopCheck.IsChecked = _settings.GifLoop;
+        MarkClicksCheck.IsChecked = _settings.MarkClicks;
+        MarkClicksCheck.Visibility = _clicks.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
         SetupAudio();
         ApplyFormatDefaults();
 
@@ -87,6 +91,8 @@ public partial class EditorWindow : Window
         QualityBox.SelectionChanged += Choice_Changed;
         LoopCheck.Checked += Choice_Changed;
         LoopCheck.Unchecked += Choice_Changed;
+        MarkClicksCheck.Checked += Choice_Changed;
+        MarkClicksCheck.Unchecked += Choice_Changed;
     }
 
     private bool HasTrack(string name) => _tracks.Any(t => t.Name == name);
@@ -198,6 +204,7 @@ public partial class EditorWindow : Window
         _settings.ExportMaxWidth = choice.MaxWidth;
         _settings.ExportQuality = choice.Quality;
         _settings.GifLoop = LoopCheck.IsChecked == true;
+        _settings.MarkClicks = MarkClicksCheck.IsChecked == true;
         _settings.Save();
         ScheduleEstimate();
     }
@@ -210,7 +217,8 @@ public partial class EditorWindow : Window
         LoopCheck.IsChecked == true);
 
     private ExportOptions CurrentOptions(string outputPath) =>
-        CurrentChoice().ToOptions(_session.MasterPath, outputPath, StartSlider.Value, EndSlider.Value, _media!.Duration, CurrentAudio());
+        CurrentChoice().ToOptions(_session.MasterPath, outputPath, StartSlider.Value, EndSlider.Value, _media!.Duration, CurrentAudio(),
+            MarkClicksCheck.IsChecked == true ? new ClickMarks(_clicks, _media.Width, _media.Height) : null);
 
     private async Task PrepareAsync()
     {

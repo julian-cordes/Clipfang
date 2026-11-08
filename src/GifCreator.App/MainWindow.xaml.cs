@@ -8,6 +8,7 @@ using GifCreator.App.Interop;
 using GifCreator.Core;
 using GifCreator.Core.Audio;
 using GifCreator.Core.Capture;
+using GifCreator.Core.Export;
 
 namespace GifCreator.App;
 
@@ -25,6 +26,8 @@ public partial class MainWindow : Window
     private readonly List<RecordedSegment> _segments = [];
     private RecorderState _state = RecorderState.Idle;
     private GlobalHotkeys? _hotkeys;
+    private MouseClickRecorder? _clicks;
+    private int _diskCheckTicks;
     private CancellationTokenSource? _countdownCts;
     private CaptureTarget? _target;
     private MasterEncoder _encoder;
@@ -84,6 +87,14 @@ public partial class MainWindow : Window
         _frame.SetRecordingStatus(paused ? $"❚❚ Pause  {time}" : $"● {time}", paused);
         foreach (var recorder in _recorders)
             (recorder.Name == "system" ? SystemLevel : MicLevel).Value = recorder.TakePeak();
+
+        // Alle 5 Sekunden reicht: Selbst verlustfreies Full HD füllt 1 GB nicht in dieser Zeit.
+        if (_state == RecorderState.Recording && ++_diskCheckTicks >= 50)
+        {
+            _diskCheckTicks = 0;
+            if (Housekeeping.FreeBytes(AppPaths.DataRoot) is { } free && Housekeeping.Classify(free) == DiskState.Critical)
+                _ = FinishRecordingAsync("Der Speicherplatz wurde knapp, die Aufnahme wurde deshalb beendet.");
+        }
     }
 
     private void OnLoaded(object sender, RoutedEventArgs e)
@@ -110,6 +121,7 @@ public partial class MainWindow : Window
         // Hier und nicht in SourceInitialized: Mit SizeToContent kommt Loaded zuerst.
         _hotkeys = new GlobalHotkeys(this, OnHotkey);
         RegisterHotkeys();
+        _ = Task.Run(() => Housekeeping.DeleteExpiredSessions(AppPaths.SessionsRoot, DateTime.Now));
 
         _tool = FfmpegTool.Locate(_settings.FfmpegPath);
         if (_tool is null)
@@ -473,6 +485,13 @@ public partial class MainWindow : Window
             return;
         }
 
+        var disk = Housekeeping.FreeBytes(AppPaths.DataRoot) is { } free ? Housekeeping.Classify(free) : DiskState.Ok;
+        if (disk == DiskState.Critical)
+        {
+            StatusLabel.Text = "Auf dem Laufwerk der Aufnahmen ist weniger als 1 GB frei. Bitte erst Platz schaffen.";
+            return;
+        }
+
         SetState(RecorderState.Countdown);
         StatusLabel.Text = "Countdown läuft. Esc bricht ab.";
         if (_editor is not null)
@@ -500,6 +519,8 @@ public partial class MainWindow : Window
             _segments.Clear();
             // Ton zuerst, damit er das erste Bild sicher einschließt. Der Überhang wird beim Export abgeschnitten.
             await StartAudioAsync(_recordingSession);
+            _clicks = new MouseClickRecorder();
+            _clicks.Start();
             await StartSegmentAsync();
 
             _elapsed.Restart();
@@ -508,6 +529,8 @@ public partial class MainWindow : Window
             StatusLabel.Text = target.WasClipped
                 ? $"Aufnahme läuft ({region.Width} × {region.Height}, auf einen Monitor begrenzt)."
                 : $"Aufnahme läuft ({region.Width} × {region.Height}, {_encoder}).";
+            if (disk == DiskState.Low)
+                StatusLabel.Text += " Achtung: Der Speicherplatz wird knapp.";
         }
         catch (Exception ex) when (ex is InvalidOperationException or IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception)
         {
@@ -626,11 +649,12 @@ public partial class MainWindow : Window
             if (_segments.Count > 1)
                 StatusLabel.Text = "Füge Abschnitte zusammen…";
             var merged = await SegmentMerger.MergeAsync(_tool!, session, _segments, tracks);
-            session.SaveAudioTracks(merged);
+            session.SaveAudioTracks(merged.Tracks);
+            session.SaveClicks(ClickOverlay.ToMaster(_clicks?.Stop() ?? [], merged.Timing, _target!.DesktopRegion));
 
             _lastSession = session;
             _hasRecording = true;
-            var problems = string.Join(" ", new[] { warning }.Concat(merged.Select(t => t.Error)).OfType<string>());
+            var problems = string.Join(" ", new[] { warning }.Concat(merged.Tracks.Select(t => t.Error)).OfType<string>());
             LeaveRecording();
             StatusLabel.Text = problems.Length > 0
                 ? $"Aufnahme fertig ({_lastDuration:mm\\:ss}). Hinweis: {problems}"
@@ -647,6 +671,8 @@ public partial class MainWindow : Window
 
     private void LeaveRecording()
     {
+        _clicks?.Dispose();
+        _clicks = null;
         _frame.SetRecordingStatus(null, false);
         _frame.SetRecording(false);
         SetState(RecorderState.Idle);
@@ -724,8 +750,9 @@ public partial class MainWindow : Window
             Close();
             return;
         }
-        // Auch während einer Pause laufen die Tonspuren noch.
+        // Auch während einer Pause laufen die Tonspuren und der Maus-Hook noch.
         StopAudio(0);
+        _clicks?.Dispose();
         _hotkeys?.Dispose();
         _frame.Close();
     }

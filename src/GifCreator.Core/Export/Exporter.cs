@@ -12,10 +12,14 @@ public static class Exporter
     public static async Task RunAsync(FfmpegTool tool, ExportOptions options, IProgress<TimeSpan>? progress = null, CancellationToken ct = default)
     {
         var steps = ExportCommand.Steps(options);
+        var marksPath = ExportCommand.MarksPath(options);
         try
         {
+            if (marksPath is not null)
+                await File.WriteAllTextAsync(marksPath, ClickOverlay.BuildAss(options.Marks!, options.TrimStart ?? 0), ct);
+            var workingDirectory = marksPath is null ? null : Path.GetDirectoryName(marksPath);
             for (var i = 0; i < steps.Count; i++)
-                await RunStepAsync(tool, steps[i], i == steps.Count - 1 ? progress : null, ct);
+                await RunStepAsync(tool, steps[i], workingDirectory, i == steps.Count - 1 ? progress : null, ct);
         }
         catch
         {
@@ -26,13 +30,16 @@ public static class Exporter
         {
             if (ExportCommand.TempFile(options) is { } temp)
                 TryDelete(temp);
+            if (marksPath is not null)
+                TryDelete(marksPath);
         }
     }
 
-    private static async Task RunStepAsync(FfmpegTool tool, List<string> arguments, IProgress<TimeSpan>? progress, CancellationToken ct)
+    private static async Task RunStepAsync(FfmpegTool tool, List<string> arguments, string? workingDirectory, IProgress<TimeSpan>? progress, CancellationToken ct)
     {
         var psi = new ProcessStartInfo(tool.FfmpegPath)
         {
+            WorkingDirectory = workingDirectory ?? "",
             UseShellExecute = false,
             CreateNoWindow = true,
             RedirectStandardOutput = true,

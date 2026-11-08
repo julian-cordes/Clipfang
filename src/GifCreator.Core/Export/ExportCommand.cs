@@ -9,6 +9,7 @@ public abstract record ExportOptions(string InputPath, string OutputPath)
     public double? TrimStart { get; init; }
     public double? TrimEnd { get; init; }
     public int? MaxWidth { get; init; }
+    public ClickMarks? Marks { get; init; }
 
     /// <summary>Länge des Ergebnisses. Fortschritt zählt ab dem Schnittanfang, nicht ab dem Anfang des Masters.</summary>
     public double OutputDuration(double masterDuration) => (TrimEnd ?? masterDuration) - (TrimStart ?? 0);
@@ -67,6 +68,19 @@ public static class ExportCommand
 
     private static string PalettePath(GifOptions o) => o.OutputPath + ".palette.png";
 
+    private const string MarksFileName = "gifcreator-clicks.ass";
+
+    /// <summary>
+    /// Ort der Untertiteldatei, oder null ohne Klicks. Sie liegt neben der Ausgabe, und ffmpeg läuft dort,
+    /// denn der ass-Filter verlangt für Laufwerkspfade eine eigene Maskierung.
+    /// </summary>
+    public static string? MarksPath(ExportOptions options) =>
+        options.Marks is { Clicks.Count: > 0 }
+            ? Path.Combine(Path.GetDirectoryName(Path.GetFullPath(options.OutputPath))!, MarksFileName)
+            : null;
+
+    private static string MarkFilter(ExportOptions o) => o.Marks is { Clicks.Count: > 0 } ? $"ass={MarksFileName}," : "";
+
     /// <summary>
     /// Maße der Vorschau: Die längere Seite höchstens 1280, die kürzere mindestens 48 Pixel,
     /// weil der H.264-Decoder von Windows kleinere Videos ablehnt. Das Seitenverhältnis bleibt erhalten.
@@ -113,7 +127,7 @@ public static class ExportCommand
     private static string GifFilters(GifOptions o)
     {
         var scale = o.MaxWidth is { } w ? Invariant($",scale='min({w},iw)':-1:flags=lanczos") : "";
-        return Invariant($"fps={o.Fps}{scale}");
+        return MarkFilter(o) + Invariant($"fps={o.Fps}{scale}");
     }
 
     private static List<string> BuildPalette(GifOptions o)
@@ -141,7 +155,7 @@ public static class ExportCommand
         var scale = o.MaxWidth is { } w
             ? Invariant($"scale='trunc(min({w},iw)/2)*2':-2:flags=lanczos")
             : "scale=trunc(iw/2)*2:trunc(ih/2)*2:flags=neighbor";
-        var filter = Invariant($"fps={o.Fps},{scale},format=yuv420p");
+        var filter = MarkFilter(o) + Invariant($"fps={o.Fps},{scale},format=yuv420p");
 
         var args = Prefix(o);
         AddStreams(args, filter, o, o.Audio);

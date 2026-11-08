@@ -296,7 +296,7 @@ public sealed class ExportIntegrationTests : IDisposable
 
         var merged = await SegmentMerger.MergeAsync(_tool, session, segments, tracks);
 
-        Assert.Equal(0, merged[0].StartSeconds);
+        Assert.Equal(0, merged.Tracks[0].StartSeconds);
         var master = await MediaProbe.ReadAsync(_tool, session.MasterPath);
         Assert.InRange(master.Duration, 3.9, 4.1);
         Assert.False(File.Exists(session.SegmentPath(0)));
@@ -314,8 +314,53 @@ public sealed class ExportIntegrationTests : IDisposable
 
         var merged = await SegmentMerger.MergeAsync(_tool, session, [new RecordedSegment(session.SegmentPath(0), 5)], tracks);
 
-        Assert.Equal(-0.3, merged[0].StartSeconds);
+        Assert.Equal(-0.3, merged.Tracks[0].StartSeconds);
         Assert.True(File.Exists(session.MasterPath));
+    }
+
+    /// <summary>Mittlere Helligkeit eines Bildausschnitts im ersten Bild ab einer Sekunde.</summary>
+    private double Brightness(string file, double at, string crop)
+    {
+        var png = FrameAt(file, at, Guid.NewGuid().ToString("N") + ".png");
+        var psi = new ProcessStartInfo(_tool.FfprobePath) { UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true, CreateNoWindow = true };
+        psi.WorkingDirectory = _dir;
+        foreach (var arg in new[] { "-v", "error", "-f", "lavfi", "-i", $"movie={Path.GetFileName(png)},crop={crop},signalstats", "-show_entries", "frame_tags=lavfi.signalstats.YAVG", "-of", "csv=p=0" })
+            psi.ArgumentList.Add(arg);
+        using var p = Process.Start(psi)!;
+        p.StandardError.ReadToEndAsync();
+        var line = p.StandardOutput.ReadToEnd().Trim();
+        p.WaitForExit();
+        return double.Parse(line.Split(',')[0], CultureInfo.InvariantCulture);
+    }
+
+    private string BlackMaster()
+    {
+        var master = Path_("black.mkv");
+        Run(_tool.FfmpegPath, "-hide_banner", "-y", "-loglevel", "error", "-f", "lavfi", "-i", "color=c=black:s=320x240:r=30:d=3",
+            "-pix_fmt", "yuv444p", "-c:v", "libx264", "-preset", "ultrafast", "-qp", "0", master);
+        return master;
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Click_ring_is_burned_in_at_the_right_time_and_place(bool gif)
+    {
+        var marks = new ClickMarks([new MarkedClick(2.0, 100, 120, false)], 320, 240);
+        var output = Path_(gif ? "o.gif" : "o.mp4");
+        ExportOptions options = gif
+            ? new GifOptions(BlackMaster(), output) { TrimStart = 1, TrimEnd = 3, Marks = marks }
+            : new Mp4Options(BlackMaster(), output) { TrimStart = 1, TrimEnd = 3, Marks = marks };
+
+        await Exporter.RunAsync(_tool, options);
+
+        // Der Klick liegt bei 2,0 s im Master, nach dem Schnitt ab 1,0 s also bei 1,0 s.
+        const string around = "60:60:70:90";
+        const string elsewhere = "60:60:220:20";
+        Assert.True(Brightness(output, 1.15, around) > 5, "Ring fehlt an der Klickstelle");
+        Assert.True(Brightness(output, 1.15, elsewhere) < 2, "Ring an falscher Stelle");
+        Assert.True(Brightness(output, 0.5, around) < 2, "Ring zu früh");
+        Assert.False(File.Exists(ExportCommand.MarksPath(options)));
     }
 
     [Fact]

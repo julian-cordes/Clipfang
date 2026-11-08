@@ -10,6 +10,9 @@ public sealed record RecordedSegment(string Path, double VideoZeroSeconds);
 /// <summary>Ein Stück der durchlaufenden Tondatei. Start kann außerhalb der Datei liegen, dort entsteht Stille.</summary>
 public readonly record struct AudioPiece(long StartFrame, long Frames);
 
+/// <summary>Ergebnis des Zusammenfügens. Timing ordnet die Systemzeit den Abschnitten des Masters zu.</summary>
+public sealed record MergedRecording(IReadOnlyList<AudioTrackInfo> Tracks, IReadOnlyList<(double VideoZero, double Duration)> Timing);
+
 /// <summary>Fügt die Abschnitte einer pausierten Aufnahme zum Master zusammen und schneidet den Ton passend.</summary>
 public static class SegmentMerger
 {
@@ -36,13 +39,13 @@ public static class SegmentMerger
     /// Erzeugt master.mkv und gibt die Tonspuren passend dazu zurück. Ohne Pause wird nur umbenannt,
     /// mit Pause liegt der Ton danach genau auf der Zeitachse des Masters.
     /// </summary>
-    public static async Task<IReadOnlyList<AudioTrackInfo>> MergeAsync(
+    public static async Task<MergedRecording> MergeAsync(
         FfmpegTool tool, RecordingSession session, IReadOnlyList<RecordedSegment> segments, IReadOnlyList<AudioTrackInfo> tracks, CancellationToken ct = default)
     {
         if (segments.Count == 1)
         {
             File.Move(segments[0].Path, session.MasterPath, overwrite: true);
-            return tracks;
+            return new MergedRecording(tracks, [(segments[0].VideoZeroSeconds, double.PositiveInfinity)]);
         }
 
         var usable = new List<(RecordedSegment Segment, double Duration)>();
@@ -82,7 +85,7 @@ public static class SegmentMerger
         File.Delete(list);
         foreach (var segment in segments)
             File.Delete(segment.Path);
-        return result;
+        return new MergedRecording(result, timing);
     }
 
     /// <summary>Ersetzt die WAV-Datei durch die aneinandergehängten Stücke und gibt die neue Länge in Frames zurück.</summary>

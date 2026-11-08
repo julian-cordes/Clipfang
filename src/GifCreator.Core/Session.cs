@@ -40,6 +40,23 @@ public sealed record RecordingSession(string Directory)
     public string SegmentListPath => Path.Combine(Directory, "segments.txt");
     public string SegmentPath(int index) => Path.Combine(Directory, $"segment-{index:000}.mkv");
 
+    private string ClicksPath => Path.Combine(Directory, "events.json");
+
+    public void SaveClicks(IReadOnlyList<MarkedClick> clicks) => File.WriteAllText(ClicksPath, JsonSerializer.Serialize(clicks));
+
+    /// <summary>Klicks der Aufnahme. Ohne Datei oder bei Schaden: keine Klicks.</summary>
+    public IReadOnlyList<MarkedClick> LoadClicks()
+    {
+        try
+        {
+            return JsonSerializer.Deserialize<List<MarkedClick>>(File.ReadAllText(ClicksPath)) ?? [];
+        }
+        catch (Exception e) when (e is IOException or JsonException or UnauthorizedAccessException)
+        {
+            return [];
+        }
+    }
+
     public void SaveAudioTracks(IReadOnlyList<AudioTrackInfo> tracks) =>
         File.WriteAllText(InfoPath, JsonSerializer.Serialize(tracks, new JsonSerializerOptions { WriteIndented = true }));
 
@@ -85,6 +102,7 @@ public sealed class AppSettings
     /// <summary>Negativ legt den Ton früher. Gemessen lag das Bild 57 bis 89 ms vor dem Ton.</summary>
     public int AudioShiftMs { get; set; } = -70;
     public bool PreviewAudio { get; set; }
+    public bool MarkClicks { get; set; }
     public HotkeyBinding StartStopHotkey { get; set; } = HotkeyBinding.DefaultStartStop;
     public HotkeyBinding PauseHotkey { get; set; } = HotkeyBinding.DefaultPause;
     public double? MainWindowLeft { get; set; }
