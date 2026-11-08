@@ -21,6 +21,9 @@ public sealed partial class FfmpegCapture(FfmpegTool tool, CaptureRequest reques
     private static readonly TimeSpan StartTimeout = TimeSpan.FromSeconds(15);
     private static readonly TimeSpan StopTimeout = TimeSpan.FromSeconds(10);
 
+    // „No such filter“ nennt als einzige Zeile, was fehlt.
+    private static readonly string[] ErrorMarkers = ["rror", "ailed", "No such", "not found", "Invalid", "Unknown"];
+
     private readonly TaskCompletionSource _firstFrame = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private readonly Queue<string> _errorTail = new();
     private Process? _process;
@@ -31,6 +34,8 @@ public sealed partial class FfmpegCapture(FfmpegTool tool, CaptureRequest reques
     public event Action<string>? Faulted;
 
     public long SourceFrames => Interlocked.Read(ref _frames);
+
+    public bool HasEnded => _process is { HasExited: true };
 
     /// <summary>Zeitpunkt des ersten Bildes auf der Systemuhr (QPC, in Sekunden).</summary>
     public double VideoZeroSeconds => Volatile.Read(ref _videoZero);
@@ -49,9 +54,19 @@ public sealed partial class FfmpegCapture(FfmpegTool tool, CaptureRequest reques
 
         var process = new Process { StartInfo = psi, EnableRaisingEvents = true };
         process.ErrorDataReceived += (_, e) => OnErrorLine(e.Data);
-        process.Exited += (_, _) => OnExited();
+        process.Exited += (_, _) => OnExited(process);
+        try
+        {
+            process.Start();
+        }
+        catch
+        {
+            process.Dispose();
+            throw;
+        }
+        // Erst nach dem Start setzen, HasExited wirft bei einem nie gestarteten Prozess.
         _process = process;
-        process.Start();
+        ChildProcessJob.Shared.Add(process);
         process.BeginErrorReadLine();
 
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
@@ -96,7 +111,9 @@ public sealed partial class FfmpegCapture(FfmpegTool tool, CaptureRequest reques
             catch (OperationCanceledException)
             {
                 Kill();
-                throw new InvalidOperationException("ffmpeg hat die Aufnahme nicht rechtzeitig beendet. Das Master kann unvollständig sein.");
+                // Sonst ist die Datei beim Zusammenfügen womöglich noch gesperrt.
+                process.WaitForExit(3000);
+                throw new InvalidOperationException("ffmpeg hat die Aufnahme nicht rechtzeitig beendet. Der letzte Abschnitt kann unvollständig sein.");
             }
         }
 
@@ -141,8 +158,12 @@ public sealed partial class FfmpegCapture(FfmpegTool tool, CaptureRequest reques
         }
     }
 
-    private void OnExited()
+    private void OnExited(Process process)
     {
+        // Das Ende des Prozesses kann vor seinen letzten Fehlerzeilen ankommen.
+        try { process.WaitForExit(); }
+        catch (InvalidOperationException) { }
+
         var message = $"ffmpeg wurde unerwartet beendet. {ErrorSummary()}";
         _firstFrame.TrySetException(new InvalidOperationException(message));
         if (!_stopping)
@@ -153,8 +174,8 @@ public sealed partial class FfmpegCapture(FfmpegTool tool, CaptureRequest reques
     {
         lock (_errorTail)
         {
-            var relevant = _errorTail.Where(l => l.Contains("rror", StringComparison.Ordinal) || l.Contains("ailed", StringComparison.Ordinal)).TakeLast(3).ToList();
-            return relevant.Count > 0 ? string.Join(" ", relevant) : "";
+            var relevant = _errorTail.Where(l => ErrorMarkers.Any(m => l.Contains(m, StringComparison.Ordinal))).TakeLast(3).ToList();
+            return string.Join(" ", relevant.Count > 0 ? relevant : _errorTail.TakeLast(2));
         }
     }
 

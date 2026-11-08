@@ -444,6 +444,8 @@ public partial class EditorWindow : Window
             DefaultExt = choice.Extension,
             FileName = $"Aufnahme {DateTime.Now:yyyy-MM-dd HH-mm-ss}{choice.Extension}",
             InitialDirectory = folder,
+            // Sonst wandert der Arbeitsordner des Prozesses in den gewählten Ordner.
+            RestoreDirectory = true,
         };
         return dialog.ShowDialog(this) == true ? dialog.FileName : null;
     }
@@ -539,7 +541,7 @@ public partial class EditorWindow : Window
     private void ShowFile_Click(object sender, RoutedEventArgs e)
     {
         if (_lastExport is not null)
-            Process.Start(new ProcessStartInfo("explorer.exe", $"/select,\"{_lastExport}\"") { UseShellExecute = true });
+            Process.Start(new ProcessStartInfo(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "explorer.exe"), $"/select,\"{_lastExport}\"") { UseShellExecute = true });
     }
 
     /// <summary>Bricht alle laufenden ffmpeg-Prozesse ab und schließt erst danach, damit keine halben Dateien bleiben.</summary>
@@ -552,7 +554,15 @@ public partial class EditorWindow : Window
         _estimateTimer.Stop();
         _playTimer.Stop();
         _lifetime.Cancel();
-        await Task.WhenAll(_prepareTask, _estimateTask, _exportTask);
+        try
+        {
+            await Task.WhenAll(_prepareTask, _estimateTask, _exportTask);
+        }
+        catch (Exception ex)
+        {
+            // Das Fenster muss trotzdem schließen, sonst bliebe es für immer offen.
+            ErrorLog.Write(ex);
+        }
         // Sonst bleibt proxy.mp4 gesperrt.
         Preview.Stop();
         Preview.Close();
@@ -569,7 +579,7 @@ public partial class EditorWindow : Window
         _ = CloseAndWaitAsync();
     }
 
-    private static string Format(double seconds) => TimeSpan.FromSeconds(seconds).ToString(@"mm\:ss\,ff");
+    private static string Format(double seconds) => TimeText.Precise(TimeSpan.FromSeconds(seconds));
 
     private static string FormatSize(long bytes) =>
         bytes >= 1024 * 1024 ? $"{bytes / 1024.0 / 1024.0:0.0} MB" : $"{bytes / 1024.0:0} KB";

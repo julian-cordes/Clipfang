@@ -22,7 +22,7 @@ public static class AudioFailure
     {
         var label = track == "system" ? "Systemton" : "Mikrofon";
         return hresult == DeviceInvalidated
-            ? $"{label}: Das Audiogerät wurde getrennt, der Ton endet bei {TimeSpan.FromSeconds(seconds):mm\\:ss}."
+            ? $"{label}: Das Audiogerät wurde getrennt, der Ton endet bei {TimeText.Clock(TimeSpan.FromSeconds(seconds))}."
             : $"{label}: {message}";
     }
 }

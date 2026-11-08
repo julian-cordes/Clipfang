@@ -19,7 +19,9 @@ internal sealed class CountdownWindow : Window
         VerticalAlignment = VerticalAlignment.Center,
     };
 
-    public CountdownWindow(double centerX, double centerY)
+    /// <param name="centerX">Mitte in physischen Pixeln, denn der Bereich kann auf einem Monitor mit anderer Skalierung liegen.</param>
+    /// <param name="centerY">Siehe <paramref name="centerX"/>.</param>
+    public CountdownWindow(int centerX, int centerY)
     {
         WindowStyle = WindowStyle.None;
         AllowsTransparency = true;
@@ -30,8 +32,8 @@ internal sealed class CountdownWindow : Window
         ResizeMode = ResizeMode.NoResize;
         WindowStartupLocation = WindowStartupLocation.Manual;
         Width = Height = Size;
-        Left = centerX - Size / 2;
-        Top = centerY - Size / 2;
+        Left = centerX;
+        Top = centerY;
         Title = "GIF-Creator Countdown";
         Content = new Border
         {
@@ -39,7 +41,16 @@ internal sealed class CountdownWindow : Window
             CornerRadius = new CornerRadius(Size / 2),
             Child = _number,
         };
-        SourceInitialized += (_, _) => NativeMethods.ExcludeFromCapture(this);
+        SourceInitialized += (_, _) =>
+        {
+            NativeMethods.ExcludeFromCapture(this);
+            // Zweimal: Der erste Aufruf kann das Fenster auf einen Monitor mit anderer Skalierung bringen.
+            for (var i = 0; i < 2; i++)
+            {
+                var side = (int)Math.Round(Size * NativeMethods.DpiScale(this));
+                NativeMethods.MoveWindowPixels(this, centerX - side / 2, centerY - side / 2, side, side);
+            }
+        };
     }
 
     /// <summary>Gibt true zurück, wenn der Countdown durchgelaufen ist, und false bei Abbruch.</summary>

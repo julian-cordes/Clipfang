@@ -11,6 +11,9 @@ public abstract record ExportOptions(string InputPath, string OutputPath)
     public int? MaxWidth { get; init; }
     public ClickMarks? Marks { get; init; }
 
+    /// <summary>Name der Untertiteldatei neben der Ausgabe. Der Exporter vergibt für jeden Lauf einen eigenen.</summary>
+    public string MarksFileName { get; init; } = "gifcreator-clicks.ass";
+
     /// <summary>Länge des Ergebnisses. Fortschritt zählt ab dem Schnittanfang, nicht ab dem Anfang des Masters.</summary>
     public double OutputDuration(double masterDuration) => (TrimEnd ?? masterDuration) - (TrimStart ?? 0);
 }
@@ -23,6 +26,9 @@ public sealed record ProxyOptions(string InputPath, string OutputPath, int Width
 
 /// <summary>Hängt die Abschnitte einer Aufnahme ohne Neukodierung aneinander. InputPath ist die Liste für ffmpeg.</summary>
 public sealed record ConcatOptions(string ListPath, string OutputPath) : ExportOptions(ListPath, OutputPath);
+
+/// <summary>Schreibt eine Aufnahme ohne Neukodierung neu, damit eine hart beendete Datei wieder eine Dauer bekommt.</summary>
+public sealed record RemuxOptions(string InputPath, string OutputPath) : ExportOptions(InputPath, OutputPath);
 
 public sealed record GifOptions(string InputPath, string OutputPath) : ExportOptions(InputPath, OutputPath)
 {
@@ -60,6 +66,7 @@ public static class ExportCommand
         Mp4Options mp4 => [BuildMp4(mp4)],
         ProxyOptions proxy => [BuildProxy(proxy)],
         ConcatOptions concat => [BuildConcat(concat)],
+        RemuxOptions remux => [BuildRemux(remux)],
         _ => throw new ArgumentOutOfRangeException(nameof(options)),
     };
 
@@ -68,28 +75,32 @@ public static class ExportCommand
 
     private static string PalettePath(GifOptions o) => o.OutputPath + ".palette.png";
 
-    private const string MarksFileName = "gifcreator-clicks.ass";
-
     /// <summary>
     /// Ort der Untertiteldatei, oder null ohne Klicks. Sie liegt neben der Ausgabe, und ffmpeg läuft dort,
     /// denn der ass-Filter verlangt für Laufwerkspfade eine eigene Maskierung.
     /// </summary>
     public static string? MarksPath(ExportOptions options) =>
         options.Marks is { Clicks.Count: > 0 }
-            ? Path.Combine(Path.GetDirectoryName(Path.GetFullPath(options.OutputPath))!, MarksFileName)
+            ? Path.Combine(Path.GetDirectoryName(Path.GetFullPath(options.OutputPath))!, options.MarksFileName)
             : null;
 
-    private static string MarkFilter(ExportOptions o) => o.Marks is { Clicks.Count: > 0 } ? $"ass={MarksFileName}," : "";
+    private static string MarkFilter(ExportOptions o) => o.Marks is { Clicks.Count: > 0 } ? $"ass={o.MarksFileName}," : "";
 
     /// <summary>
     /// Maße der Vorschau: Die längere Seite höchstens 1280, die kürzere mindestens 48 Pixel,
-    /// weil der H.264-Decoder von Windows kleinere Videos ablehnt. Das Seitenverhältnis bleibt erhalten.
+    /// weil der H.264-Decoder von Windows kleinere Videos ablehnt. Bei sehr schmalen Bereichen geht das
+    /// Mindestmaß vor, die längere Seite bleibt dann aber innerhalb der 4096 Pixel, die der Decoder annimmt.
+    /// Das Seitenverhältnis bleibt erhalten.
     /// </summary>
     public static (int Width, int Height) ProxySize(int width, int height)
     {
-        var factor = Math.Max(Math.Min(1.0, 1280.0 / Math.Max(width, height)), 48.0 / Math.Min(width, height));
+        var longer = Math.Max(width, height);
+        var factor = Math.Max(Math.Min(1.0, 1280.0 / longer), 48.0 / Math.Min(width, height));
+        factor = Math.Min(factor, MaxDecodableSide / (double)longer);
         return (Even(width * factor), Even(height * factor));
     }
+
+    private const int MaxDecodableSide = 4096;
 
     private static int Even(double value) => (int)Math.Round(value / 2) * 2;
 
@@ -100,12 +111,20 @@ public static class ExportCommand
     private static List<string> BuildConcat(ConcatOptions o) =>
         ["-hide_banner", "-nostats", "-y", "-loglevel", "error", "-progress", "pipe:1", "-f", "concat", "-safe", "0", "-i", o.InputPath, "-map", "0", "-c", "copy", o.OutputPath];
 
+    private static List<string> BuildRemux(RemuxOptions o)
+    {
+        var args = Prefix(o);
+        args.AddRange(["-map", "0", "-c", "copy", o.OutputPath]);
+        return args;
+    }
+
     private static List<string> BuildProxy(ProxyOptions o)
     {
         var args = Prefix(o);
         AddStreams(args, Invariant($"scale={o.Width}:{o.Height}:flags=bilinear,format=yuv420p"), o, o.Audio);
         // Kurzer Keyframe-Abstand, damit das Springen in der Vorschau schnell geht.
         args.AddRange(["-c:v", "libx264", "-preset", "veryfast", "-crf", "26", "-g", "15"]);
+        args.AddRange(Capture.CaptureCommand.ColorTags);
         args.AddRange(["-movflags", "+faststart", o.OutputPath]);
         return args;
     }
@@ -160,6 +179,7 @@ public static class ExportCommand
         var args = Prefix(o);
         AddStreams(args, filter, o, o.Audio);
         args.AddRange(["-c:v", "libx264", "-preset", "medium", "-crf", Invariant($"{o.Crf}")]);
+        args.AddRange(Capture.CaptureCommand.ColorTags);
         args.AddRange(["-movflags", "+faststart", o.OutputPath]);
         return args;
     }

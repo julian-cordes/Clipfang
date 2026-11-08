@@ -39,6 +39,7 @@ public static class EncoderProbe
             psi.ArgumentList.Add(arg);
 
         using var process = Process.Start(psi)!;
+        ChildProcessJob.Shared.Add(process);
         var drainErr = process.StandardError.ReadToEndAsync(ct);
         var drainOut = process.StandardOutput.ReadToEndAsync(ct);
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);

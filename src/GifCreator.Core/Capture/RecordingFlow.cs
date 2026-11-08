@@ -4,6 +4,8 @@ public enum RecorderState { Idle, Countdown, Starting, Recording, Pausing, Pause
 
 public enum RecorderAction { None, BeginCountdown, CancelCountdown, Stop, Pause, Resume }
 
+public enum CloseAction { Close, Ask, Wait }
+
 /// <summary>Was ein Knopf oder Hotkey im aktuellen Zustand bewirkt. In Übergängen passiert nichts.</summary>
 public static class RecordingFlow
 {
@@ -20,6 +22,14 @@ public static class RecordingFlow
         RecorderState.Recording => RecorderAction.Pause,
         RecorderState.Paused => RecorderAction.Resume,
         _ => RecorderAction.None,
+    };
+
+    /// <summary>Was das Schließen des Hauptfensters bewirkt. In Übergängen wäre ffmpeg nicht erreichbar, dort wird gewartet.</summary>
+    public static CloseAction OnClose(RecorderState state) => state switch
+    {
+        RecorderState.Idle or RecorderState.Countdown => CloseAction.Close,
+        RecorderState.Recording or RecorderState.Paused => CloseAction.Ask,
+        _ => CloseAction.Wait,
     };
 }
 

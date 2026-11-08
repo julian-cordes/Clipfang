@@ -5,7 +5,7 @@ namespace GifCreator.Core;
 public enum DiskState { Ok, Low, Critical }
 
 /// <summary>Ergebnis des Aufräumens beim Start.</summary>
-public readonly record struct CleanupResult(int RemovedUnexported, bool Failed);
+public readonly record struct CleanupResult(int RemovedUnexported, bool Failed, int NotRemoved = 0);
 
 /// <summary>Bewertet den freien Speicher und räumt alte Sitzungen auf.</summary>
 public static class Housekeeping
@@ -23,6 +23,9 @@ public static class Housekeeping
 
     public static DiskState Classify(long freeBytes) =>
         freeBytes < CriticalBytes ? DiskState.Critical : freeBytes < LowBytes ? DiskState.Low : DiskState.Ok;
+
+    /// <summary>Die Aufnahme muss enden, solange noch genug Platz bleibt, um ihre Abschnitte zusammenzufügen.</summary>
+    public static bool MustStopRecording(long freeBytes, long mergeBytes) => freeBytes < CriticalBytes + mergeBytes;
 
     /// <summary>Freier Platz am Datenordner, oder null, wenn er sich nicht ermitteln lässt.</summary>
     public static long? FreeBytes(string directory)
@@ -71,6 +74,7 @@ public static class Housekeeping
             TryDelete(Path.Combine(sessionsRoot, leftover));
 
         var removedUnexported = 0;
+        var notRemoved = 0;
         foreach (var name in ExpiredSessions(names, nowUtc, keepDays))
         {
             var doomed = Path.Combine(sessionsRoot, name + DeletingSuffix);
@@ -82,11 +86,13 @@ public static class Housekeeping
             }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException)
             {
+                // Eine Sitzung in Benutzung ist kein Fehler, das ist genau der Schutz durch die Sperre.
                 continue;
             }
-            TryDelete(doomed);
+            if (!TryDelete(doomed))
+                notRemoved++;
         }
-        return new CleanupResult(removedUnexported, false);
+        return new CleanupResult(removedUnexported, false, notRemoved);
     }
 
     /// <summary>Text für die Statuszeile, oder null, wenn es nichts zu melden gibt.</summary>
@@ -94,12 +100,14 @@ public static class Housekeeping
     {
         if (result.Failed)
             return "Alte Aufnahmen konnten nicht aufgeräumt werden, der Aufnahmeordner ist nicht erreichbar.";
-        return result.RemovedUnexported switch
-        {
-            0 => null,
-            1 => "1 nicht exportierte Aufnahme wurde entfernt, weil die Aufbewahrungsfrist abgelaufen ist.",
-            var count => $"{count} nicht exportierte Aufnahmen wurden entfernt, weil die Aufbewahrungsfrist abgelaufen ist.",
-        };
+        var parts = new List<string>();
+        if (result.RemovedUnexported == 1)
+            parts.Add("1 nicht exportierte Aufnahme wurde entfernt, weil die Aufbewahrungsfrist abgelaufen ist.");
+        else if (result.RemovedUnexported > 1)
+            parts.Add($"{result.RemovedUnexported} nicht exportierte Aufnahmen wurden entfernt, weil die Aufbewahrungsfrist abgelaufen ist.");
+        if (result.NotRemoved > 0)
+            parts.Add($"Alte Aufnahmen ließen sich nicht vollständig löschen ({result.NotRemoved}), der nächste Start versucht es erneut.");
+        return parts.Count > 0 ? string.Join(" ", parts) : null;
     }
 
     private static DateTime? SessionCreatedUtc(string name)
@@ -116,10 +124,16 @@ public static class Housekeeping
         !File.Exists(new RecordingSession(directory).ExportedMarkerPath)
         && Directory.EnumerateFiles(directory, "*.mkv").Any(file => new FileInfo(file).Length > 0);
 
-    private static void TryDelete(string directory)
+    private static bool TryDelete(string directory)
     {
-        try { Directory.Delete(directory, recursive: true); }
-        catch (IOException) { }
-        catch (UnauthorizedAccessException) { }
+        try
+        {
+            Directory.Delete(directory, recursive: true);
+            return true;
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            return false;
+        }
     }
 }

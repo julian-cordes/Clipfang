@@ -16,6 +16,9 @@ public sealed record MergedRecording(IReadOnlyList<AudioTrackInfo> Tracks, IRead
 /// <summary>Fügt die Abschnitte einer pausierten Aufnahme zum Master zusammen und schneidet den Ton passend.</summary>
 public static class SegmentMerger
 {
+    private const long MergeMarginBytes = 100L * 1024 * 1024;
+    private const double MergeToleranceSeconds = 0.5;
+
     /// <summary>
     /// Stücke des Tons je Abschnitt. Die Länge kommt aus den aufsummierten Dauern,
     /// damit sich Rundungsfehler über viele Pausen nicht addieren.
@@ -37,35 +40,53 @@ public static class SegmentMerger
 
     /// <summary>
     /// Erzeugt master.mkv und gibt die Tonspuren passend dazu zurück. Ohne Pause wird nur umbenannt,
-    /// mit Pause liegt der Ton danach genau auf der Zeitachse des Masters.
+    /// mit Pause liegt der Ton danach genau auf der Zeitachse des Masters. Scheitert das Zusammenfügen,
+    /// kommt eine Ausnahme und alle Abschnitte bleiben unverändert, der Aufruf lässt sich also wiederholen.
     /// </summary>
+    /// <param name="endedInPause">Die Aufnahme wurde aus der Pause gestoppt, der Ton danach muss weg.</param>
+    /// <param name="freeBytes">Ermittelt den freien Platz eines Ordners. Ohne Angabe gilt das echte Laufwerk.</param>
     public static async Task<MergedRecording> MergeAsync(
-        FfmpegTool tool, RecordingSession session, IReadOnlyList<RecordedSegment> segments, IReadOnlyList<AudioTrackInfo> tracks, CancellationToken ct = default)
+        FfmpegTool tool, RecordingSession session, IReadOnlyList<RecordedSegment> segments, IReadOnlyList<AudioTrackInfo> tracks,
+        bool endedInPause = false, Func<string, long?>? freeBytes = null, CancellationToken ct = default)
     {
         if (segments.Count == 1)
         {
+            var duration = await ReadableDurationAsync(tool, segments[0].Path, ct);
             File.Move(segments[0].Path, session.MasterPath, overwrite: true);
-            return new MergedRecording(tracks, [(segments[0].VideoZeroSeconds, double.PositiveInfinity)]);
+            if (!endedInPause || duration is not { } length)
+                return new MergedRecording(tracks, [(segments[0].VideoZeroSeconds, double.PositiveInfinity)]);
+
+            var trimmed = new List<AudioTrackInfo>(tracks.Count);
+            foreach (var track in tracks)
+                trimmed.Add(await TrimTailAsync(session, track, length, ct));
+            return new MergedRecording(trimmed, [(segments[0].VideoZeroSeconds, length)]);
         }
 
         var usable = new List<(RecordedSegment Segment, double Duration)>();
         foreach (var segment in segments)
         {
-            try
-            {
-                usable.Add((segment, (await MediaProbe.ReadAsync(tool, segment.Path, ct)).Duration));
-            }
-            catch (InvalidOperationException)
-            {
-                // Ein leerer oder abgebrochener Abschnitt fällt weg, der Rest bleibt erhalten.
-            }
+            // Ein leerer oder unrettbarer Abschnitt fällt weg, der Rest bleibt erhalten.
+            if (await ReadableDurationAsync(tool, segment.Path, ct) is { } duration)
+                usable.Add((segment, duration));
         }
         if (usable.Count == 0)
             throw new InvalidOperationException("Keiner der aufgenommenen Abschnitte ist lesbar.");
 
+        var needed = MergeBytesNeeded(usable.Select(u => u.Segment.Path).Concat(tracks.Select(t => Path.Combine(session.Directory, t.FileName))));
+        if ((freeBytes ?? Housekeeping.FreeBytes)(session.Directory) is { } free && free < needed)
+            throw new InvalidOperationException($"Zum Zusammenfügen ist nicht genug Speicher frei (gebraucht: {needed / 1024.0 / 1024.0 / 1024.0:0.0} GB).");
+
         var list = session.SegmentListPath;
         await File.WriteAllTextAsync(list, ExportCommand.ConcatList(usable.Select(u => u.Segment.Path)), ct);
         await Exporter.RunAsync(tool, new ConcatOptions(list, session.MasterPath), ct: ct);
+
+        // Die Abschnitte werden gleich gelöscht, ein abgeschnittenes Master darf das nicht auslösen.
+        var expected = usable.Sum(u => u.Duration);
+        if ((await MediaProbe.ReadAsync(tool, session.MasterPath, ct)).Duration < expected - usable.Count * MergeToleranceSeconds)
+        {
+            TryDelete(session.MasterPath);
+            throw new InvalidOperationException("Das Zusammenfügen hat eine unvollständige Datei ergeben.");
+        }
 
         var timing = usable.Select(u => (u.Segment.VideoZeroSeconds, u.Duration)).ToList();
         var firstZero = segments[0].VideoZeroSeconds;
@@ -78,14 +99,76 @@ public static class SegmentMerger
                 continue;
             }
             var pieces = AudioPieces(firstZero + track.StartSeconds, timing, track.SampleRate);
-            var frames = await Task.Run(() => CutWave(Path.Combine(session.Directory, track.FileName), pieces), ct);
-            result.Add(track with { StartSeconds = 0, Frames = frames });
+            try
+            {
+                var frames = await Task.Run(() => CutWave(Path.Combine(session.Directory, track.FileName), pieces), ct);
+                result.Add(track with { StartSeconds = 0, Frames = frames });
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+            {
+                // Das Bild ist gesichert. Ungeschnittener Ton läge falsch, die Spur entfällt deshalb.
+                result.Add(track with { Frames = 0, Error = $"Die Tonspur ließ sich nicht schneiden: {e.Message}" });
+            }
         }
 
-        File.Delete(list);
-        foreach (var segment in segments)
-            File.Delete(segment.Path);
+        TryDelete(list);
+        foreach (var (segment, _) in usable)
+            TryDelete(segment.Path);
         return new MergedRecording(result, timing);
+    }
+
+    /// <summary>Platz, den das Zusammenfügen dieser Dateien braucht: Alle Abschnitte existieren währenddessen doppelt.</summary>
+    public static long MergeBytesNeeded(IEnumerable<string> files) =>
+        MergeMarginBytes + files.Select(file => new FileInfo(file)).Where(info => info.Exists).Sum(info => info.Length);
+
+    /// <summary>Dauer eines Abschnitts. Einer hart beendeten Datei fehlt sie, dann wird sie ohne Neukodierung neu geschrieben.</summary>
+    private static async Task<double?> ReadableDurationAsync(FfmpegTool tool, string path, CancellationToken ct)
+    {
+        try
+        {
+            return (await MediaProbe.ReadAsync(tool, path, ct)).Duration;
+        }
+        catch (InvalidOperationException)
+        {
+        }
+
+        var repaired = path + ".fixed.mkv";
+        try
+        {
+            await Exporter.RunAsync(tool, new RemuxOptions(path, repaired), ct: ct);
+            File.Move(repaired, path, overwrite: true);
+            return (await MediaProbe.ReadAsync(tool, path, ct)).Duration;
+        }
+        catch (Exception e) when (e is InvalidOperationException or IOException or UnauthorizedAccessException)
+        {
+            TryDelete(repaired);
+            return null;
+        }
+    }
+
+    /// <summary>Kürzt den Ton auf das Ende des Bildes. StartSeconds bleibt, weil nur hinten etwas wegfällt.</summary>
+    private static async Task<AudioTrackInfo> TrimTailAsync(RecordingSession session, AudioTrackInfo track, double videoSeconds, CancellationToken ct)
+    {
+        var keep = (long)Math.Round((videoSeconds - track.StartSeconds) * track.SampleRate);
+        if (track.Frames == 0 || keep >= track.Frames)
+            return track;
+        try
+        {
+            var frames = await Task.Run(() => CutWave(Path.Combine(session.Directory, track.FileName), [new AudioPiece(0, Math.Max(0, keep))]), ct);
+            return track with { Frames = frames };
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            // Der Export schneidet ohnehin auf die Länge des Bildes, nur die Datei bleibt länger.
+            return track;
+        }
+    }
+
+    private static void TryDelete(string path)
+    {
+        try { File.Delete(path); }
+        catch (IOException) { }
+        catch (UnauthorizedAccessException) { }
     }
 
     /// <summary>Ersetzt die WAV-Datei durch die aneinandergehängten Stücke und gibt die neue Länge in Frames zurück.</summary>

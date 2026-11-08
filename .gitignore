@@ -3,6 +3,15 @@
 ##
 ## Get latest from `dotnet new gitignore`
 
+# Aufnahmen zeigen den Bildschirm und gehören nie ins Repo
+*.mkv
+*.mp4
+*.wav
+*.palette.png
+
+# Lokale Claude-Einstellungen
+.claude/settings.local.json
+
 # dotenv files
 .env
 

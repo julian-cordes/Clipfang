@@ -13,6 +13,13 @@ public sealed record CaptureRequest(
 
 public static class CaptureCommand
 {
+    /// <summary>
+    /// Benennt die Farbumrechnung, die tatsächlich stattfindet: Der Weg von BGRA nach YUV rechnet nach BT.601.
+    /// Ohne Angabe nehmen Player bei HD oft BT.709 an und zeigen die Farben verschoben.
+    /// </summary>
+    public static readonly IReadOnlyList<string> ColorTags =
+        ["-colorspace", "smpte170m", "-color_range", "tv", "-color_primaries", "bt709", "-color_trc", "bt709"];
+
     /// <summary>AMF kennt kein 4:4:4, alle anderen Encoder bekommen das farbtreuere Format.</summary>
     public static string PixelFormat(MasterEncoder encoder) =>
         encoder == MasterEncoder.Amf ? "yuv420p" : "yuv444p";
@@ -44,6 +51,9 @@ public static class CaptureCommand
         }
         args.AddRange(["-filter_complex", graph, "-map", "[v]"]);
         args.AddRange(EncoderArgs(request.Encoder));
+        args.AddRange(ColorTags);
+        // Der Muxer hielte sonst bis zu 5 s im Speicher, bei ruhigem Bild stünde nach einem Absturz nichts auf der Platte.
+        args.AddRange(["-flush_packets", "1", "-cluster_time_limit", "1000"]);
         args.Add(request.OutputPath);
         return args;
     }

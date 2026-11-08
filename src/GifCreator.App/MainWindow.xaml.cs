@@ -22,6 +22,8 @@ public partial class MainWindow : Window
 
     private FfmpegTool? _tool;
     private const int CountdownSeconds = 3;
+    private const string DefaultStatus = "Rahmen platzieren und aufnehmen.";
+    private const string WaitBeforeCloseText = "Die Aufnahme wird gerade gestartet oder abgeschlossen. Bitte einen Moment warten und dann schließen.";
 
     private readonly List<RecordedSegment> _segments = [];
     private RecorderState _state = RecorderState.Idle;
@@ -39,6 +41,10 @@ public partial class MainWindow : Window
     private RecordingSession? _lastSession;
     private SessionLock? _recordingLock;
     private SessionLock? _lastSessionLock;
+    private PendingMerge? _pendingMerge;
+    private SessionLock? _pendingLock;
+    private bool _closeConfirmed;
+    private bool _askingClose;
     private TimeSpan _lastDuration;
     private EditorWindow? _editor;
     private bool _syncingSource;
@@ -47,12 +53,29 @@ public partial class MainWindow : Window
 
     private sealed record DeviceOption(string Name, string? Id);
 
+    /// <summary>Alles, was das Zusammenfügen einer Aufnahme braucht. Scheitert es, lässt es sich damit wiederholen.</summary>
+    private sealed record PendingMerge(
+        RecordingSession Session,
+        IReadOnlyList<RecordedSegment> Segments,
+        IReadOnlyList<AudioTrackInfo> Tracks,
+        IReadOnlyList<RawClick> Clicks,
+        PixelRect Region,
+        string? Warning,
+        bool EndedInPause);
+
+    /// <summary>Eine Aufnahme läuft oder wird gerade abgeschlossen.</summary>
+    public bool IsRecordingActive => _state != RecorderState.Idle;
+
     public MainWindow()
     {
         InitializeComponent();
         ShowActivated = !AppPaths.NoActivate;
         RestorePosition();
-        SourceInitialized += (_, _) => NativeMethods.ExcludeFromCapture(this);
+        SourceInitialized += (_, _) =>
+        {
+            NativeMethods.ExcludeFromCapture(this);
+            NativeMethods.MoveOntoPrimaryIfOffScreen(this);
+        };
         Loaded += OnLoaded;
         Closing += OnClosing;
         _clock.Tick += (_, _) => OnClockTick();
@@ -60,16 +83,13 @@ public partial class MainWindow : Window
         _frame.RegionChanged += SyncSourceBox;
     }
 
-    /// <summary>Stellt die letzte Position nur wieder her, wenn sie noch auf einem Monitor liegt.</summary>
+    /// <summary>Stellt die letzte Position wieder her. Liegt sie auf keinem Monitor mehr, korrigiert SourceInitialized das.</summary>
     private void RestorePosition()
     {
         if (_settings.MainWindowLeft is not { } left || _settings.MainWindowTop is not { } top)
             return;
-        if (DxgiOutputs.Enumerate().Any(o => left >= o.Bounds.X && left < o.Bounds.Right && top >= o.Bounds.Y && top < o.Bounds.Bottom))
-        {
-            Left = left;
-            Top = top;
-        }
+        Left = left;
+        Top = top;
     }
 
     private void SavePosition()
@@ -83,7 +103,7 @@ public partial class MainWindow : Window
 
     private void OnClockTick()
     {
-        TimeLabel.Text = $"{_elapsed.Elapsed:mm\\:ss}";
+        TimeLabel.Text = TimeText.Clock(_elapsed.Elapsed);
         RefreshFrameStatus();
         foreach (var recorder in _recorders)
             (recorder.Name == "system" ? SystemLevel : MicLevel).Value = recorder.TakePeak();
@@ -92,9 +112,60 @@ public partial class MainWindow : Window
         if (_state == RecorderState.Recording && ++_diskCheckTicks >= 50)
         {
             _diskCheckTicks = 0;
-            if (Housekeeping.FreeBytes(AppPaths.DataRoot) is { } free && Housekeeping.Classify(free) == DiskState.Critical)
-                _ = FinishRecordingAsync("Der Speicherplatz wurde knapp, die Aufnahme wurde deshalb beendet.");
+            if (Housekeeping.FreeBytes(AppPaths.DataRoot) is { } free && Housekeeping.MustStopRecording(free, MergeBytesSoFar()))
+                _ = RunSafelyAsync(() => FinishRecordingAsync("Der Speicherplatz wurde knapp, die Aufnahme wurde deshalb beendet."));
         }
+    }
+
+    /// <summary>Platz fürs Zusammenfügen. Ohne Pause gibt es nur einen Abschnitt, der einfach umbenannt wird.</summary>
+    private long MergeBytesSoFar()
+    {
+        if (_segments.Count == 0 || _recordingSession is not { } session)
+            return 0;
+        return SegmentMerger.MergeBytesNeeded(_segments.Select(s => s.Path)
+            .Append(session.SegmentPath(_segments.Count))
+            .Append(session.SystemAudioPath)
+            .Append(session.MicAudioPath));
+    }
+
+    /// <summary>Beobachtet eine Hintergrundaufgabe. Ohne das verschwände jeder Fehler darin, und der Zustand bliebe hängen.</summary>
+    private async Task RunSafelyAsync(Func<Task> action)
+    {
+        try
+        {
+            await action();
+        }
+        catch (Exception ex)
+        {
+            ErrorLog.Write(ex);
+            ShowUnexpectedError(ex);
+        }
+    }
+
+    /// <summary>Meldet den Fehler. Läuft keine Aufnahme mehr, geht die App zurück in den Ruhezustand.</summary>
+    public void ShowUnexpectedError(Exception error)
+    {
+        if (_capture is null && _state != RecorderState.Idle)
+        {
+            StopAudio(0);
+            LeaveRecording();
+        }
+        StatusLabel.Text = $"Unerwarteter Fehler: {error.Message}";
+    }
+
+    /// <summary>Hängt einen Hinweis beim Start an, statt schon stehende Meldungen zu überschreiben.</summary>
+    private void AddStartupNotice(string notice)
+    {
+        if (_state == RecorderState.Idle)
+            StatusLabel.Text = StatusLabel.Text == DefaultStatus ? notice : $"{StatusLabel.Text} {notice}";
+    }
+
+    private async Task WarnAboutMissingFiltersAsync()
+    {
+        if (_tool is null)
+            return;
+        if (await _tool.FindMissingFiltersAsync() is { Count: > 0 } missing)
+            AddStartupNotice($"Diesem ffmpeg fehlen benötigte Filter: {string.Join(", ", missing)}. Bitte aktualisieren (winget install Gyan.FFmpeg).");
     }
 
     private void OnLoaded(object sender, RoutedEventArgs e)
@@ -124,28 +195,30 @@ public partial class MainWindow : Window
 
         _tool = FfmpegTool.Locate(_settings.FfmpegPath);
         if (_tool is null)
-            StatusLabel.Text = "ffmpeg nicht gefunden. Bitte installieren (winget install Gyan.FFmpeg) und die App neu starten.";
+            StatusLabel.Text = "ffmpeg oder ffprobe nicht gefunden. Bitte installieren (winget install Gyan.FFmpeg) und die App neu starten.";
         UpdateControls();
-        _ = CleanUpSessionsAsync();
+        _ = RunSafelyAsync(CleanUpSessionsAsync);
+        _ = RunSafelyAsync(WarnAboutMissingFiltersAsync);
     }
 
     private async Task CleanUpSessionsAsync()
     {
         var keepDays = _settings.KeepSessionDays;
         var result = await Task.Run(() => Housekeeping.DeleteExpiredSessions(AppPaths.SessionsRoot, DateTime.UtcNow, keepDays));
-        if (Housekeeping.CleanupNotice(result) is { } notice && _state == RecorderState.Idle)
-            StatusLabel.Text = _tool is null ? $"{StatusLabel.Text} {notice}" : notice;
+        if (Housekeeping.CleanupNotice(result) is { } notice)
+            AddStartupNotice(notice);
     }
 
     /// <summary>Alle Knöpfe folgen dem Aufnahmezustand. Diese Stelle ist die einzige, die sie schaltet.</summary>
     private void UpdateControls()
     {
         var idle = _state == RecorderState.Idle;
-        RecordButton.IsEnabled = idle && !_pickingWindow && !_exportRunning && _tool is not null;
+        // Solange eine Aufnahme aufs Zusammenfügen wartet, würde eine neue sie verdrängen.
+        RecordButton.IsEnabled = idle && !_pickingWindow && !_exportRunning && _tool is not null && _pendingMerge is null;
         StopButton.IsEnabled = _state is RecorderState.Countdown or RecorderState.Recording or RecorderState.Paused;
         PauseButton.IsEnabled = _state is RecorderState.Recording or RecorderState.Paused;
         PauseButton.Content = _state == RecorderState.Paused ? "▶ Weiter" : "❚❚ Pause";
-        EditButton.IsEnabled = idle && !_pickingWindow && _hasRecording;
+        EditButton.IsEnabled = idle && !_pickingWindow && (_hasRecording || _pendingMerge is not null);
         SourceBox.IsEnabled = PickWindowButton.IsEnabled = MouseCheck.IsEnabled =
             SystemAudioCheck.IsEnabled = SystemDeviceBox.IsEnabled = MicCheck.IsEnabled = MicDeviceBox.IsEnabled =
             StartStopHotkeyBox.IsEnabled = PauseHotkeyBox.IsEnabled = idle && !_pickingWindow;
@@ -161,7 +234,7 @@ public partial class MainWindow : Window
 
     private void RefreshFrameStatus()
     {
-        var time = $"{_elapsed.Elapsed:mm\\:ss}";
+        var time = TimeText.Clock(_elapsed.Elapsed);
         var paused = _state == RecorderState.Paused;
         _frame.SetRecordingStatus(paused ? $"❚❚ Pause  {time}" : $"● {time}", paused);
     }
@@ -256,19 +329,19 @@ public partial class MainWindow : Window
         switch (action)
         {
             case RecorderAction.BeginCountdown when RecordButton.IsEnabled:
-                _ = BeginRecordingAsync();
+                _ = RunSafelyAsync(BeginRecordingAsync);
                 break;
             case RecorderAction.CancelCountdown:
                 _countdownCts?.Cancel();
                 break;
             case RecorderAction.Stop:
-                _ = FinishRecordingAsync(null);
+                _ = RunSafelyAsync(() => FinishRecordingAsync(null));
                 break;
             case RecorderAction.Pause:
-                _ = PauseAsync();
+                _ = RunSafelyAsync(PauseAsync);
                 break;
             case RecorderAction.Resume:
-                _ = ResumeAsync();
+                _ = RunSafelyAsync(ResumeAsync);
                 break;
         }
     }
@@ -551,6 +624,8 @@ public partial class MainWindow : Window
                 StatusLabel.Text += " Achtung: Der Speicherplatz wird knapp.";
             if (!clicksTracked)
                 StatusLabel.Text += " Mausklicks werden nicht erfasst.";
+            if (NativeMethods.CaptureExclusionFailed)
+                StatusLabel.Text += " Achtung: Fenster dieser App können in der Aufnahme erscheinen.";
         }
         catch (Exception ex) when (ex is InvalidOperationException or IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception)
         {
@@ -567,9 +642,8 @@ public partial class MainWindow : Window
         _hotkeys?.RegisterEscape();
         try
         {
-            var scale = NativeMethods.DpiScale(this);
             var area = target.DesktopRegion;
-            var window = new CountdownWindow((area.X + area.Width / 2.0) / scale, (area.Y + area.Height / 2.0) / scale);
+            var window = new CountdownWindow(area.X + area.Width / 2, area.Y + area.Height / 2);
             return await window.RunAsync(CountdownSeconds, cts.Token);
         }
         finally
@@ -595,6 +669,13 @@ public partial class MainWindow : Window
             throw;
         }
         _capture = capture;
+        // Starb ffmpeg zwischen dem ersten Bild und hier, kam sein Fehlerereignis zu früh und wurde verworfen.
+        if (capture.HasEnded)
+        {
+            _capture = null;
+            await capture.DisposeAsync();
+            throw new InvalidOperationException("ffmpeg wurde direkt nach dem Start beendet.");
+        }
     }
 
     private async Task StopSegmentAsync()
@@ -603,10 +684,18 @@ public partial class MainWindow : Window
         if (capture is null)
             return;
         _capture = null;
+        var path = _recordingSession!.SegmentPath(_segments.Count);
         try
         {
             await capture.StopAsync();
-            _segments.Add(new RecordedSegment(_recordingSession!.SegmentPath(_segments.Count), capture.VideoZeroSeconds));
+            _segments.Add(new RecordedSegment(path, capture.VideoZeroSeconds));
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or IOException)
+        {
+            // Auch ein hart beendeter Abschnitt lässt sich beim Zusammenfügen meist noch retten.
+            if (new FileInfo(path) is { Exists: true, Length: > 0 })
+                _segments.Add(new RecordedSegment(path, capture.VideoZeroSeconds));
+            throw;
         }
         finally
         {
@@ -622,7 +711,9 @@ public partial class MainWindow : Window
         {
             await StopSegmentAsync();
             SetState(RecorderState.Paused);
-            StatusLabel.Text = "Pausiert.";
+            StatusLabel.Text = _recorders.Count > 0
+                ? "Pausiert. Der Ton läuft weiter und wird beim Stopp herausgeschnitten."
+                : "Pausiert.";
         }
         catch (Exception ex) when (ex is InvalidOperationException or IOException)
         {
@@ -656,41 +747,94 @@ public partial class MainWindow : Window
         _elapsed.Stop();
         _lastDuration = _elapsed.Elapsed;
         var session = _recordingSession!;
+        // Ohne laufenden Abschnitt kam der Stopp aus der Pause, der Ton danach gehört nicht zur Aufnahme.
+        var endedInPause = _capture is null;
 
+        PendingMerge job;
         try
         {
-            await StopSegmentAsync();
+            try
+            {
+                await StopSegmentAsync();
+            }
+            catch (Exception ex) when (ex is InvalidOperationException or IOException)
+            {
+                // Die übrigen Abschnitte sind gut, die Aufnahme wird trotzdem fertig.
+                warning = warning is null ? ex.Message : $"{warning} {ex.Message}";
+            }
             // Der Ton läuft etwas nach, damit das letzte Bild nicht ohne Ton bleibt.
             await Task.Delay(300);
             var tracks = StopAudio(_segments.FirstOrDefault()?.VideoZeroSeconds ?? 0);
             if (_segments.Count == 0)
                 throw new InvalidOperationException(warning ?? "Es wurde kein Bild aufgenommen.");
-
-            if (_segments.Count > 1)
-                StatusLabel.Text = "Füge Abschnitte zusammen…";
-            var merged = await SegmentMerger.MergeAsync(_tool!, session, _segments, tracks);
-            session.SaveAudioTracks(merged.Tracks);
-            session.SaveClicks(ClickOverlay.ToMaster(_clicks?.Stop() ?? [], merged.Timing, _target!.DesktopRegion));
-
-            // Erst hier tauschen: Scheitert eine neue Aufnahme, bleibt die vorige Sitzung nutzbar und gesperrt.
-            _lastSessionLock?.Dispose();
-            _lastSessionLock = _recordingLock;
-            _recordingLock = null;
-            _lastSession = session;
-            _hasRecording = true;
-            var problems = string.Join(" ", new[] { warning }.Concat(merged.Tracks.Select(t => t.Error)).OfType<string>());
-            LeaveRecording();
-            StatusLabel.Text = problems.Length > 0
-                ? $"Aufnahme fertig ({_lastDuration:mm\\:ss}). Hinweis: {problems}"
-                : $"Aufnahme fertig ({_lastDuration:mm\\:ss}).";
-            OpenEditor();
+            job = new PendingMerge(session, _segments.ToList(), tracks, (_clicks?.Stop() ?? []).ToList(), _target!.DesktopRegion, warning, endedInPause);
         }
         catch (Exception ex) when (ex is InvalidOperationException or IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception)
         {
             StopAudio(0);
             LeaveRecording();
             StatusLabel.Text = ex.Message;
+            return;
         }
+        await CompleteMergeAsync(job);
+    }
+
+    /// <summary>Fügt zusammen und öffnet den Editor. Bei einem Fehler bleibt die Aufnahme über „Bearbeiten“ erreichbar.</summary>
+    private async Task CompleteMergeAsync(PendingMerge job)
+    {
+        try
+        {
+            if (job.Segments.Count > 1)
+                StatusLabel.Text = "Füge Abschnitte zusammen…";
+            var merged = await SegmentMerger.MergeAsync(_tool!, job.Session, job.Segments, job.Tracks, job.EndedInPause);
+
+            var problems = new List<string?> { job.Warning };
+            problems.AddRange(merged.Tracks.Select(t => t.Error));
+            try
+            {
+                job.Session.SaveAudioTracks(merged.Tracks);
+                job.Session.SaveClicks(ClickOverlay.ToMaster(job.Clicks, merged.Timing, job.Region));
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                problems.Add($"Ton und Klicks ließen sich nicht speichern: {ex.Message}");
+            }
+
+            // Erst hier tauschen: Scheitert eine neue Aufnahme, bleibt die vorige Sitzung nutzbar und gesperrt.
+            _lastSessionLock?.Dispose();
+            _lastSessionLock = _recordingLock;
+            _recordingLock = null;
+            _pendingLock?.Dispose();
+            _pendingLock = null;
+            _pendingMerge = null;
+            _lastSession = job.Session;
+            _hasRecording = true;
+            var hints = string.Join(" ", problems.OfType<string>());
+            LeaveRecording();
+            StatusLabel.Text = hints.Length > 0
+                ? $"Aufnahme fertig ({TimeText.Clock(_lastDuration)}). Hinweis: {hints}"
+                : $"Aufnahme fertig ({TimeText.Clock(_lastDuration)}).";
+            OpenEditor();
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception)
+        {
+            _pendingLock?.Dispose();
+            _pendingLock = _recordingLock;
+            _recordingLock = null;
+            _pendingMerge = job;
+            LeaveRecording();
+            var reason = job.Warning is null ? ex.Message : $"{job.Warning} {ex.Message}";
+            StatusLabel.Text = $"{reason} Die Aufnahme ist noch da: Speicher freigeben und auf „Bearbeiten“ klicken.";
+        }
+    }
+
+    private async Task RetryMergeAsync(PendingMerge job)
+    {
+        _recordingLock = _pendingLock;
+        _pendingLock = null;
+        _pendingMerge = null;
+        SetState(RecorderState.Stopping);
+        await CompleteMergeAsync(job);
     }
 
     private void LeaveRecording()
@@ -704,8 +848,11 @@ public partial class MainWindow : Window
         SetState(RecorderState.Idle);
     }
 
-    /// <summary>ffmpeg ist unerwartet beendet worden. Was bis dahin aufgenommen wurde, bleibt erhalten.</summary>
-    private void OnCaptureFaulted(string message) => Dispatcher.Invoke(() =>
+    /// <summary>
+    /// ffmpeg ist unerwartet beendet worden. Was bis dahin aufgenommen wurde, bleibt erhalten.
+    /// BeginInvoke und nicht Invoke: Process löst Exited unter seiner eigenen Sperre aus, und Dispose wartet auf dieselbe.
+    /// </summary>
+    private void OnCaptureFaulted(string message) => Dispatcher.BeginInvoke(() =>
     {
         var capture = _capture;
         if (capture is null)
@@ -716,10 +863,16 @@ public partial class MainWindow : Window
         if (new FileInfo(path) is { Exists: true, Length: > 0 })
             _segments.Add(new RecordedSegment(path, capture.VideoZeroSeconds));
         _ = capture.DisposeAsync();
-        _ = FinishRecordingAsync(message);
+        _ = RunSafelyAsync(() => FinishRecordingAsync(message));
     });
 
-    private void Edit_Click(object sender, RoutedEventArgs e) => OpenEditor();
+    private void Edit_Click(object sender, RoutedEventArgs e)
+    {
+        if (_pendingMerge is { } job)
+            _ = RunSafelyAsync(() => RetryMergeAsync(job));
+        else
+            OpenEditor();
+    }
 
     private void OpenEditor()
     {
@@ -752,8 +905,44 @@ public partial class MainWindow : Window
         editor.Show();
     }
 
+    /// <summary>Später aufgerufen, weil Close innerhalb von Closing verboten ist. Während des Dialogs kann die Aufnahme enden.</summary>
+    private void AskBeforeClosing()
+    {
+        if (_askingClose)
+            return;
+        _askingClose = true;
+        // Ein Dialog bleibt mit seinem minimierten Besitzer verborgen, die App wirkte dann eingefroren.
+        if (WindowState == WindowState.Minimized)
+            WindowState = WindowState.Normal;
+        var confirmed = new ConfirmCloseWindow(this).ShowDialog() == true;
+        _askingClose = false;
+        if (!confirmed)
+            return;
+        if (RecordingFlow.OnClose(_state) == CloseAction.Wait)
+        {
+            StatusLabel.Text = WaitBeforeCloseText;
+            return;
+        }
+        _closeConfirmed = true;
+        Close();
+    }
+
     private async void OnClosing(object? sender, System.ComponentModel.CancelEventArgs e)
     {
+        if (!_closeConfirmed)
+        {
+            switch (RecordingFlow.OnClose(_state))
+            {
+                case CloseAction.Wait:
+                    e.Cancel = true;
+                    StatusLabel.Text = WaitBeforeCloseText;
+                    return;
+                case CloseAction.Ask:
+                    e.Cancel = true;
+                    _ = Dispatcher.BeginInvoke(AskBeforeClosing);
+                    return;
+            }
+        }
         SavePosition();
         _countdownCts?.Cancel();
         if (_editor is { } editor)
@@ -773,6 +962,8 @@ public partial class MainWindow : Window
             _clock.Stop();
             StopAudio(0);
             await capture.DisposeAsync();
+            // Der Abschnitt ist gestoppt, die Rückfrage ist beantwortet oder gar nicht nötig.
+            _closeConfirmed = true;
             Close();
             return;
         }
@@ -780,6 +971,6 @@ public partial class MainWindow : Window
         StopAudio(0);
         _clicks?.Dispose();
         _hotkeys?.Dispose();
-        _frame.Close();
+        _frame.CloseForExit();
     }
 }

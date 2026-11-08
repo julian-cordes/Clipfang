@@ -52,7 +52,7 @@ public sealed record RecordingSession(string Directory)
         catch (UnauthorizedAccessException) { }
     }
 
-    public void SaveClicks(IReadOnlyList<MarkedClick> clicks) => File.WriteAllText(ClicksPath, JsonSerializer.Serialize(clicks));
+    public void SaveClicks(IReadOnlyList<MarkedClick> clicks) => AtomicFile.WriteAllText(ClicksPath, JsonSerializer.Serialize(clicks));
 
     /// <summary>Klicks der Aufnahme. Ohne Datei oder bei Schaden: keine Klicks.</summary>
     public IReadOnlyList<MarkedClick> LoadClicks()
@@ -68,14 +68,15 @@ public sealed record RecordingSession(string Directory)
     }
 
     public void SaveAudioTracks(IReadOnlyList<AudioTrackInfo> tracks) =>
-        File.WriteAllText(InfoPath, JsonSerializer.Serialize(tracks, new JsonSerializerOptions { WriteIndented = true }));
+        AtomicFile.WriteAllText(InfoPath, JsonSerializer.Serialize(tracks, new JsonSerializerOptions { WriteIndented = true }));
 
-    /// <summary>Tonspuren der Aufnahme. Ohne Datei oder bei Schaden: keine Tonspuren.</summary>
+    /// <summary>Tonspuren der Aufnahme. Ohne Datei oder bei Schaden: keine Tonspuren. Dateinamen bleiben im Sitzungsordner.</summary>
     public IReadOnlyList<AudioTrackInfo> LoadAudioTracks()
     {
         try
         {
-            return JsonSerializer.Deserialize<List<AudioTrackInfo>>(File.ReadAllText(InfoPath)) ?? [];
+            var tracks = JsonSerializer.Deserialize<List<AudioTrackInfo>>(File.ReadAllText(InfoPath)) ?? [];
+            return tracks.Select(t => t with { FileName = Path.GetFileName(t.FileName) }).ToList();
         }
         catch (Exception e) when (e is IOException or JsonException or UnauthorizedAccessException)
         {
@@ -147,10 +148,56 @@ public sealed class AppSettings
         }
     }
 
-    public void Save(string? path = null)
+    /// <summary>Gibt false zurück, wenn nicht gespeichert werden konnte. Einstellungen sind es nicht wert, die App anzuhalten.</summary>
+    public bool Save(string? path = null)
     {
         var target = path ?? AppPaths.SettingsFile;
-        System.IO.Directory.CreateDirectory(Path.GetDirectoryName(target)!);
-        File.WriteAllText(target, JsonSerializer.Serialize(this, Options));
+        try
+        {
+            System.IO.Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+            AtomicFile.WriteAllText(target, JsonSerializer.Serialize(this, Options));
+            return true;
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            return false;
+        }
+    }
+}
+
+/// <summary>Hält unerwartete Fehler fest. Das Protokoll selbst darf nie einen weiteren Fehler auslösen.</summary>
+public static class ErrorLog
+{
+    public static void Write(Exception error)
+    {
+        try
+        {
+            System.IO.Directory.CreateDirectory(AppPaths.DataRoot);
+            File.AppendAllText(Path.Combine(AppPaths.DataRoot, "error.log"), $"{DateTime.UtcNow:O} {error}\n");
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+        }
+    }
+}
+
+/// <summary>Schreibt erst daneben und ersetzt dann, damit ein Absturz keine halbe Datei hinterlässt.</summary>
+internal static class AtomicFile
+{
+    public static void WriteAllText(string path, string text)
+    {
+        var temp = $"{path}.{Environment.ProcessId}.tmp";
+        try
+        {
+            File.WriteAllText(temp, text);
+            File.Move(temp, path, overwrite: true);
+        }
+        catch
+        {
+            try { File.Delete(temp); }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
+            throw;
+        }
     }
 }

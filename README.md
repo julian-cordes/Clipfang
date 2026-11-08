@@ -1,13 +1,13 @@
 # GIF-Creator
 
-Bildschirmrecorder für Windows. Eine Aufnahme landet zuerst in einer verlustfreien Masterdatei. Schnitt, Format, Bildrate und Größe legst du erst danach fest, aus einer Aufnahme können also GIF und MP4 entstehen.
+Bildschirmrecorder für Windows. Eine Aufnahme landet zuerst in einer Masterdatei in voller Qualität. Schnitt, Format, Bildrate und Größe legst du erst danach fest, aus einer Aufnahme können also GIF und MP4 entstehen.
 
 Die Oberfläche ist auf Deutsch.
 
 ## Funktionen
 
 - **Aufnahmebereich:** frei ziehbarer Rahmen, ganzer Monitor oder ein Fenster per Klick, mit Größenvorgaben
-- **Steuerung:** globale, änderbare Tastenkürzel, Countdown 3-2-1 (mit Esc abbrechbar), Pause und Fortsetzen
+- **Steuerung:** globale, änderbare Tastenkürzel, Countdown 3-2-1 (mit Esc abbrechbar), Pause und Fortsetzen. Während einer Pause läuft der Ton weiter und wird beim Stopp herausgeschnitten.
 - **Ton:** Systemton und Mikrofon getrennt zuschaltbar, mit Geräteauswahl und Pegelanzeige
 - **Vorschau und Schnitt:** Anfang und Ende bildgenau einstellen, Ton in der Vorschau zuschaltbar
 - **Export als GIF oder MP4:** Bildrate, Breite und Qualität einstellbar, Größenschätzung vorab, Fortschritt in Prozent und Abbruch
@@ -19,7 +19,7 @@ Die Oberfläche ist auf Deutsch.
 
 Voraussetzungen:
 
-- Windows 10 (Version 2004 oder neuer) oder Windows 11. Entwickelt und getestet wird unter Windows 11.
+- Windows 10 (Version 2004 oder neuer) oder Windows 11. Entwickelt und getestet wird unter Windows 11. Auf N-Editionen braucht die Vorschau das Media Feature Pack.
 - [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0)
 - **ffmpeg und ffprobe müssen selbst installiert werden und im `PATH` liegen.** Die App bringt sie nicht mit und startet ohne sie keine Aufnahme:
 
@@ -27,7 +27,7 @@ Voraussetzungen:
   winget install Gyan.FFmpeg
   ```
 
-  Danach ein neues Terminal öffnen, damit der `PATH` aktuell ist. Mit `ffmpeg -version` lässt sich die Installation prüfen.
+  Danach ein neues Terminal öffnen, damit der `PATH` aktuell ist. Mit `ffmpeg -version` lässt sich die Installation prüfen. Fehlt dem gefundenen ffmpeg ein benötigter Filter wie `ddagrab`, meldet die App das beim Start.
 
 Repository klonen und starten:
 
@@ -50,7 +50,7 @@ dotnet publish src\GifCreator.App -c Release -r win-x64 --self-contained -p:Publ
 3. **Aufnehmen** oder Strg+Umschalt+F9, nach dem Countdown läuft die Aufnahme. Strg+Umschalt+F10 pausiert und setzt fort, Strg+Umschalt+F9 beendet. Die Kürzel lassen sich im Hauptfenster ändern.
 4. Im Fenster **Vorschau und Export** zuschneiden, Format wählen und exportieren.
 
-Aufnahmen und Einstellungen liegen unter `%LOCALAPPDATA%\GifCreator`. Die Masterdateien sind verlustfrei und können groß werden.
+Aufnahmen und Einstellungen liegen unverschlüsselt unter `%LOCALAPPDATA%\GifCreator`. Die Masterdateien sind verlustfrei und können groß werden. Mit einer AMD-Grafikkarte sind sie in 4:2:0 und nahezu verlustfrei, weil dieser Encoder kein verlustfreies 4:4:4 kann.
 
 Eigene Fenster der App erscheinen nicht in der Aufnahme.
 

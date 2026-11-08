@@ -21,10 +21,13 @@ public partial class RegionFrameWindow : Window
 
     private bool _recording;
     private string? _statusText;
+    private bool _mayClose;
 
     public RegionFrameWindow()
     {
         InitializeComponent();
+        // Alt+F4 auf dem Rahmen ließe die App ohne Aufnahmebereich zurück.
+        Closing += (_, e) => e.Cancel = !_mayClose;
         SourceInitialized += (_, _) =>
         {
             NativeMethods.ExcludeFromCapture(this);
@@ -37,6 +40,13 @@ public partial class RegionFrameWindow : Window
     }
 
     public event Action? RegionChanged;
+
+    /// <summary>Der Rahmen endet nur mit der App.</summary>
+    public void CloseForExit()
+    {
+        _mayClose = true;
+        Close();
+    }
 
     /// <summary>Der Aufnahmebereich in physischen Desktop-Pixeln.</summary>
     public PixelRect Region

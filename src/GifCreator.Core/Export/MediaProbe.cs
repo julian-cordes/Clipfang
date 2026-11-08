@@ -20,6 +20,7 @@ public static class MediaProbe
             psi.ArgumentList.Add(arg);
 
         using var process = Process.Start(psi)!;
+        ChildProcessJob.Shared.Add(process);
         var stdout = process.StandardOutput.ReadToEndAsync(CancellationToken.None);
         var stderr = process.StandardError.ReadToEndAsync(CancellationToken.None);
         try

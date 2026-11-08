@@ -7,6 +7,7 @@ namespace GifCreator.Core.Audio;
 public sealed class AudioTimeline(int sampleRate)
 {
     private const double QpcUnitsPerSecond = 10_000_000.0;
+    private const long MaxGapSeconds = 60;
 
     private long? _origin;
     private long _position;
@@ -38,6 +39,12 @@ public sealed class AudioTimeline(int sampleRate)
         _origin ??= devicePosition;
         var expected = devicePosition - _origin.Value;
         var gap = Math.Max(0, expected - _position);
+        if (gap > MaxGapSeconds * sampleRate)
+        {
+            // Ein so großer Sprung ist ein Gerätefehler. Die Stille dafür füllte nur die Platte.
+            _origin += gap;
+            gap = 0;
+        }
         GapFrames += gap;
         _position += gap;
 

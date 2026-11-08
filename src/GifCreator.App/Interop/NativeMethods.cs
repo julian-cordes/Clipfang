@@ -3,11 +3,16 @@ using System.Windows;
 using System.Windows.Interop;
 using GifCreator.Core.Capture;
 
+// Nur aus System32 laden, damit eine neben die Exe gelegte DLL nicht zum Zug kommt.
+[assembly: DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+
 namespace GifCreator.App.Interop;
 
 internal static partial class NativeMethods
 {
     private const uint WdaExcludeFromCapture = 0x11;
+    private const uint SwpNoSize = 0x0001;
+    private const uint MonitorDefaultToNull = 0;
     private const uint SwpNoZOrder = 0x0004;
     private const uint SwpNoActivate = 0x0010;
     private const uint MonitorInfoFlagsPrimary = 1;
@@ -98,11 +103,35 @@ internal static partial class NativeMethods
     [DllImport("user32.dll", CharSet = CharSet.Unicode, EntryPoint = "GetMonitorInfoW")]
     private static extern bool GetMonitorInfo(nint monitor, ref MonitorInfoEx info);
 
+    /// <summary>Mindestens ein eigenes Fenster ließ sich nicht von der Aufnahme ausschließen.</summary>
+    public static bool CaptureExclusionFailed { get; private set; }
+
     /// <summary>Hält ein eigenes Fenster aus jeder Bildschirmaufnahme heraus.</summary>
     public static void ExcludeFromCapture(Window window)
     {
         var hwnd = new WindowInteropHelper(window).EnsureHandle();
-        SetWindowDisplayAffinity(hwnd, WdaExcludeFromCapture);
+        if (!SetWindowDisplayAffinity(hwnd, WdaExcludeFromCapture))
+            CaptureExclusionFailed = true;
+    }
+
+    [LibraryImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static partial bool GetWindowRect(nint hwnd, out Rect rect);
+
+    [LibraryImport("user32.dll")]
+    private static partial nint MonitorFromPoint(NativePoint point, uint flags);
+
+    /// <summary>
+    /// Holt ein Fenster zurück, dessen gespeicherte Position auf keinem Monitor mehr liegt. Geprüft wird am
+    /// fertigen Fenster, denn nur dort sind die Einheiten klar: WPF rechnet in DIP, die Monitore in Pixeln.
+    /// </summary>
+    public static void MoveOntoPrimaryIfOffScreen(Window window)
+    {
+        var hwnd = new WindowInteropHelper(window).EnsureHandle();
+        if (!GetWindowRect(hwnd, out var r) || MonitorFromPoint(new NativePoint { X = r.Left, Y = r.Top }, MonitorDefaultToNull) != 0)
+            return;
+        var primary = PrimaryMonitorBounds();
+        SetWindowPos(hwnd, 0, primary.X + 100, primary.Y + 100, 0, 0, SwpNoZOrder | SwpNoActivate | SwpNoSize);
     }
 
     public static double DpiScale(Window window)
