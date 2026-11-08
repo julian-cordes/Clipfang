@@ -37,6 +37,8 @@ public partial class MainWindow : Window
     private bool _hasRecording;
     private FfmpegCapture? _capture;
     private RecordingSession? _lastSession;
+    private SessionLock? _recordingLock;
+    private SessionLock? _lastSessionLock;
     private TimeSpan _lastDuration;
     private EditorWindow? _editor;
     private bool _syncingSource;
@@ -119,12 +121,20 @@ public partial class MainWindow : Window
         // Hier und nicht in SourceInitialized: Mit SizeToContent kommt Loaded zuerst.
         _hotkeys = new GlobalHotkeys(this, OnHotkey);
         RegisterHotkeys();
-        _ = Task.Run(() => Housekeeping.DeleteExpiredSessions(AppPaths.SessionsRoot, DateTime.Now));
 
         _tool = FfmpegTool.Locate(_settings.FfmpegPath);
         if (_tool is null)
             StatusLabel.Text = "ffmpeg nicht gefunden. Bitte installieren (winget install Gyan.FFmpeg) und die App neu starten.";
         UpdateControls();
+        _ = CleanUpSessionsAsync();
+    }
+
+    private async Task CleanUpSessionsAsync()
+    {
+        var keepDays = _settings.KeepSessionDays;
+        var result = await Task.Run(() => Housekeeping.DeleteExpiredSessions(AppPaths.SessionsRoot, DateTime.UtcNow, keepDays));
+        if (Housekeeping.CleanupNotice(result) is { } notice && _state == RecorderState.Idle)
+            StatusLabel.Text = _tool is null ? $"{StatusLabel.Text} {notice}" : notice;
     }
 
     /// <summary>Alle Knöpfe folgen dem Aufnahmezustand. Diese Stelle ist die einzige, die sie schaltet.</summary>
@@ -523,6 +533,7 @@ public partial class MainWindow : Window
             _encoder = await probe;
             _target = target;
             _recordingSession = RecordingSession.Create();
+            _recordingLock = new SessionLock(_recordingSession);
             _segments.Clear();
             // Ton zuerst, damit er das erste Bild sicher einschließt. Der Überhang wird beim Export abgeschnitten.
             await StartAudioAsync(_recordingSession);
@@ -661,6 +672,10 @@ public partial class MainWindow : Window
             session.SaveAudioTracks(merged.Tracks);
             session.SaveClicks(ClickOverlay.ToMaster(_clicks?.Stop() ?? [], merged.Timing, _target!.DesktopRegion));
 
+            // Erst hier tauschen: Scheitert eine neue Aufnahme, bleibt die vorige Sitzung nutzbar und gesperrt.
+            _lastSessionLock?.Dispose();
+            _lastSessionLock = _recordingLock;
+            _recordingLock = null;
             _lastSession = session;
             _hasRecording = true;
             var problems = string.Join(" ", new[] { warning }.Concat(merged.Tracks.Select(t => t.Error)).OfType<string>());
@@ -682,6 +697,8 @@ public partial class MainWindow : Window
     {
         _clicks?.Dispose();
         _clicks = null;
+        _recordingLock?.Dispose();
+        _recordingLock = null;
         _frame.SetRecordingStatus(null, false);
         _frame.SetRecording(false);
         SetState(RecorderState.Idle);

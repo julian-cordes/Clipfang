@@ -41,6 +41,16 @@ public sealed record RecordingSession(string Directory)
     public string SegmentPath(int index) => Path.Combine(Directory, $"segment-{index:000}.mkv");
 
     private string ClicksPath => Path.Combine(Directory, "events.json");
+    public string LockPath => Path.Combine(Directory, ".lock");
+    public string ExportedMarkerPath => Path.Combine(Directory, "exported");
+
+    /// <summary>Merkt sich den Export fürs Aufräumen. Scheitert das, stimmt nur ein späterer Hinweis nicht, der Export selbst bleibt gültig.</summary>
+    public void MarkExported()
+    {
+        try { File.WriteAllBytes(ExportedMarkerPath, []); }
+        catch (IOException) { }
+        catch (UnauthorizedAccessException) { }
+    }
 
     public void SaveClicks(IReadOnlyList<MarkedClick> clicks) => File.WriteAllText(ClicksPath, JsonSerializer.Serialize(clicks));
 
@@ -75,16 +85,29 @@ public sealed record RecordingSession(string Directory)
 
     public static RecordingSession Create(string? root = null)
     {
-        var id = $"{DateTime.Now:yyyyMMdd-HHmmss}-{Guid.NewGuid().ToString("N")[..6]}";
+        // UTC, weil das Aufräumen das Alter aus dem Namen liest und die Ortszeit bei der Zeitumstellung springt.
+        var id = $"{DateTime.UtcNow:yyyyMMdd-HHmmss}-{Guid.NewGuid().ToString("N")[..6]}";
         var dir = Path.Combine(root ?? AppPaths.SessionsRoot, id);
         System.IO.Directory.CreateDirectory(dir);
         return new RecordingSession(dir);
     }
 }
 
+/// <summary>
+/// Hält die Sperrdatei einer Sitzung offen, solange die App sie braucht. So lässt eine zweite Instanz sie beim
+/// Aufräumen in Ruhe, und nach einem Absturz gibt Windows die Sperre von selbst frei.
+/// </summary>
+public sealed class SessionLock(RecordingSession session) : IDisposable
+{
+    private readonly FileStream _file = new(session.LockPath, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
+
+    public void Dispose() => _file.Dispose();
+}
+
 public sealed class AppSettings
 {
     public PixelRect? LastRegion { get; set; }
+    public int KeepSessionDays { get; set; } = Housekeeping.KeepSessionDays;
     public string? FfmpegPath { get; set; }
     public bool DrawMouse { get; set; } = true;
     public ExportFormat ExportFormat { get; set; } = ExportFormat.Gif;

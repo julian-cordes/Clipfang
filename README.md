@@ -13,7 +13,7 @@ Die Oberfläche ist auf Deutsch.
 - **Export als GIF oder MP4:** Bildrate, Breite und Qualität einstellbar, Größenschätzung vorab, Fortschritt in Prozent und Abbruch
 - **Beim MP4:** Lautstärke je Tonspur und Ton-Versatz
 - **Klick-Markierung:** auf Wunsch beim Export eingeblendete Ringe an jeder Klickstelle
-- **Schutz und Aufräumen:** Warnung bei wenig Speicherplatz, Aufnahmen älter als 7 Tage werden beim Start entfernt. Exportierte Dateien bleiben davon unberührt.
+- **Schutz und Aufräumen:** Warnung bei wenig Speicherplatz, Aufnahmen älter als 1 Tag werden beim Start entfernt, nicht exportierte mit Hinweis. Die Frist lässt sich mit `KeepSessionDays` in `settings.json` ändern. Exportierte Dateien bleiben davon unberührt.
 
 ## Installation
 

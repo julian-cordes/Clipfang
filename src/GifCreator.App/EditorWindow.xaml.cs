@@ -477,6 +477,7 @@ public partial class EditorWindow : Window
             StatusLabel.Text = "Exportiere…";
             await Exporter.RunAsync(_tool, options, progress, cts.Token);
             _lastExport = options.OutputPath;
+            _session.MarkExported();
             ShowFileButton.Visibility = Visibility.Visible;
             var saved = $"{Path.GetFileName(options.OutputPath)} ({FormatSize(new FileInfo(options.OutputPath).Length)})";
             StatusLabel.Text = $"Gespeichert: {saved}";
