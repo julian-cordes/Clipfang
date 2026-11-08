@@ -1,0 +1,65 @@
+# GIF-Creator
+
+Bildschirmrecorder für Windows. Eine Aufnahme landet zuerst in einer verlustfreien Masterdatei. Schnitt, Format, Bildrate und Größe legst du erst danach fest, aus einer Aufnahme können also GIF und MP4 entstehen.
+
+Die Oberfläche ist auf Deutsch.
+
+## Funktionen
+
+- **Aufnahmebereich:** frei ziehbarer Rahmen, ganzer Monitor oder ein Fenster per Klick, mit Größenvorgaben
+- **Ton:** Systemton und Mikrofon getrennt zuschaltbar, mit Geräteauswahl und Pegelanzeige
+- **Vorschau und Schnitt:** Anfang und Ende bildgenau einstellen, Ton in der Vorschau zuschaltbar
+- **Export als GIF oder MP4:** Bildrate, Breite und Qualität einstellbar, Größenschätzung vorab, Fortschritt in Prozent und Abbruch
+- **Beim MP4:** Lautstärke je Tonspur und Ton-Versatz
+
+Geplant sind globale Hotkeys, ein Countdown, Pause und Fortsetzen sowie eine Klick-Markierung.
+
+## Installation
+
+Voraussetzungen:
+
+- Windows 10 (Version 2004 oder neuer) oder Windows 11. Entwickelt und getestet wird unter Windows 11.
+- [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0)
+- **ffmpeg und ffprobe müssen selbst installiert werden und im `PATH` liegen.** Die App bringt sie nicht mit und startet ohne sie keine Aufnahme:
+
+  ```powershell
+  winget install Gyan.FFmpeg
+  ```
+
+  Danach ein neues Terminal öffnen, damit der `PATH` aktuell ist. Mit `ffmpeg -version` lässt sich die Installation prüfen.
+
+Repository klonen und starten:
+
+```powershell
+git clone <repo-url>
+cd GIF-Creator
+dotnet run --project src\GifCreator.App
+```
+
+## Benutzung
+
+1. Rahmen platzieren oder unter **Quelle** einen Monitor oder ein Fenster wählen.
+2. Bei Bedarf Systemton oder Mikrofon anhaken.
+3. **Aufnehmen**, danach **Stopp**.
+4. Im Fenster **Vorschau und Export** zuschneiden, Format wählen und exportieren.
+
+Aufnahmen und Einstellungen liegen unter `%LOCALAPPDATA%\GifCreator`. Die Masterdateien sind verlustfrei und können groß werden.
+
+Eigene Fenster der App erscheinen nicht in der Aufnahme.
+
+## Entwicklung
+
+```powershell
+dotnet build GifCreator.sln
+dotnet test GifCreator.sln
+```
+
+Die Tests rufen ffmpeg und ffprobe echt auf, beide müssen also installiert sein.
+
+Mit der Umgebungsvariable `GIFCREATOR_DATA_DIR` nutzt die App einen anderen Datenordner, zum Beispiel für Testläufe.
+
+## Lizenz
+
+[MIT](LICENSE)
+
+Verwendete Bibliotheken: [NAudio](https://github.com/naudio/NAudio) und [Vortice.Windows](https://github.com/amerkoleci/Vortice.Windows), beide unter MIT-Lizenz. ffmpeg ist nicht Teil dieses Projekts und unterliegt seiner eigenen Lizenz.
