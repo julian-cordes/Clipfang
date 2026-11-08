@@ -13,6 +13,20 @@ public sealed record AudioSourceRequest(string Name, bool Loopback, string? Devi
 /// <summary>Ergebnis einer Tonspur. StartSeconds ist die Lage des ersten Tonframes auf der Zeitachse des Masters.</summary>
 public sealed record AudioTrackInfo(string Name, string FileName, double StartSeconds, int SampleRate, long Frames, double? MeasuredRate, long GapFrames, string? Error);
 
+public static class AudioFailure
+{
+    /// <summary>AUDCLNT_E_DEVICE_INVALIDATED: Das Gerät wurde abgezogen oder deaktiviert.</summary>
+    public const int DeviceInvalidated = unchecked((int)0x88890004);
+
+    public static string Describe(string track, int hresult, string message, double seconds)
+    {
+        var label = track == "system" ? "Systemton" : "Mikrofon";
+        return hresult == DeviceInvalidated
+            ? $"{label}: Das Audiogerät wurde getrennt, der Ton endet bei {TimeSpan.FromSeconds(seconds):mm\\:ss}."
+            : $"{label}: {message}";
+    }
+}
+
 [SupportedOSPlatform("windows")]
 public static class AudioDevices
 {
@@ -100,7 +114,7 @@ public sealed class WasapiTrackRecorder(AudioSourceRequest request)
         }
         catch (Exception e) when (e is COMException or InvalidOperationException or IOException or UnauthorizedAccessException or ArgumentException or InvalidCastException)
         {
-            _error = $"{request.Name}: {e.Message}";
+            _error = AudioFailure.Describe(request.Name, e.HResult, e.Message, _timeline is { } t && _sampleRate > 0 ? t.Frames / (double)_sampleRate : 0);
             _started.TrySetException(new InvalidOperationException($"Tonaufnahme ({request.Name}) konnte nicht starten: {e.Message}", e));
         }
         finally

@@ -33,6 +33,15 @@ internal sealed class MouseClickRecorder : IDisposable
     [DllImport("kernel32.dll")]
     private static extern uint GetCurrentThreadId();
 
+    [StructLayout(LayoutKind.Sequential)]
+    private struct NativePoint { public int X, Y; }
+
+    [DllImport("user32.dll")]
+    private static extern nint WindowFromPoint(NativePoint point);
+
+    [DllImport("user32.dll")]
+    private static extern uint GetWindowThreadProcessId(nint hwnd, out uint processId);
+
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode)]
     private static extern nint GetModuleHandleW(string? name);
 
@@ -52,14 +61,17 @@ internal sealed class MouseClickRecorder : IDisposable
     private readonly HookProc _proc;
     private Thread? _thread;
     private uint _threadId;
+    private volatile bool _hooked;
 
     public MouseClickRecorder() => _proc = OnMouse;
 
-    public void Start()
+    /// <summary>Gibt false zurück, wenn sich der Hook nicht setzen ließ. Die Aufnahme läuft dann ohne Klicks.</summary>
+    public bool Start()
     {
         _thread = new Thread(Run) { IsBackground = true, Name = "Maus-Hook" };
         _thread.Start();
         _ready.Wait(TimeSpan.FromSeconds(2));
+        return _hooked;
     }
 
     public IReadOnlyList<RawClick> Stop()
@@ -80,6 +92,7 @@ internal sealed class MouseClickRecorder : IDisposable
     {
         _threadId = GetCurrentThreadId();
         var hook = SetWindowsHookExW(WhMouseLl, _proc, GetModuleHandleW(null), 0);
+        _hooked = hook != 0;
         _ready.Set();
         if (hook == 0)
             return;
@@ -92,9 +105,14 @@ internal sealed class MouseClickRecorder : IDisposable
         if (code >= 0 && (int)wParam is WmLButtonDown or WmRButtonDown)
         {
             var now = Stopwatch.GetTimestamp() / (double)Stopwatch.Frequency;
-            var click = new RawClick(now, Marshal.ReadInt32(lParam, 0), Marshal.ReadInt32(lParam, 4), (int)wParam == WmRButtonDown);
-            lock (_clicks)
-                _clicks.Add(click);
+            var point = new NativePoint { X = Marshal.ReadInt32(lParam, 0), Y = Marshal.ReadInt32(lParam, 4) };
+            // Eigene Fenster sind nicht im Bild, ein Ring läge dort über einem unsichtbaren Knopf.
+            GetWindowThreadProcessId(WindowFromPoint(point), out var owner);
+            if (owner != Environment.ProcessId)
+            {
+                lock (_clicks)
+                    _clicks.Add(new RawClick(now, point.X, point.Y, (int)wParam == WmRButtonDown));
+            }
         }
         return CallNextHookEx(0, code, wParam, lParam);
     }

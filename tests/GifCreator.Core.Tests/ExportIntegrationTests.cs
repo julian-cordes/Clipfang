@@ -346,7 +346,7 @@ public sealed class ExportIntegrationTests : IDisposable
     [InlineData(true)]
     public async Task Click_ring_is_burned_in_at_the_right_time_and_place(bool gif)
     {
-        var marks = new ClickMarks([new MarkedClick(2.0, 100, 120, false)], 320, 240);
+        var marks = new ClickMarks([new MarkedClick(2.0, 160, 120, false)], 320, 240);
         var output = Path_(gif ? "o.gif" : "o.mp4");
         ExportOptions options = gif
             ? new GifOptions(BlackMaster(), output) { TrimStart = 1, TrimEnd = 3, Marks = marks }
@@ -354,12 +354,14 @@ public sealed class ExportIntegrationTests : IDisposable
 
         await Exporter.RunAsync(_tool, options);
 
-        // Der Klick liegt bei 2,0 s im Master, nach dem Schnitt ab 1,0 s also bei 1,0 s.
-        const string around = "60:60:70:90";
-        const string elsewhere = "60:60:220:20";
-        Assert.True(Brightness(output, 1.15, around) > 5, "Ring fehlt an der Klickstelle");
-        Assert.True(Brightness(output, 1.15, elsewhere) < 2, "Ring an falscher Stelle");
-        Assert.True(Brightness(output, 0.5, around) < 2, "Ring zu früh");
+        // Der Klick liegt bei 2,0 s im Master, nach dem Schnitt ab 1,0 s also bei 1,0 s. Bei 1,3 s ist der Ring etwa 21 Pixel weit.
+        const double late = 1.3;
+        var sides = new[] { "8:8:135:116", "8:8:177:116", "8:8:156:95", "8:8:156:137" }.Select(c => Brightness(output, late, c)).ToList();
+        Assert.True(sides.Min() > 15, $"Ring nicht ringsum um die Klickstelle: {string.Join(", ", sides)}");
+        Assert.True(sides.Min() * 2 > sides.Max(), $"Ring sitzt schief: {string.Join(", ", sides)}");
+        Assert.True(Brightness(output, late, "8:8:156:116") < 5, "Der Ring muss innen hohl sein");
+        Assert.True(Brightness(output, late, "40:40:10:10") < 2, "Ring an falscher Stelle");
+        Assert.True(Brightness(output, 0.5, "60:60:130:90") < 2, "Ring zu früh");
         Assert.False(File.Exists(ExportCommand.MarksPath(options)));
     }
 

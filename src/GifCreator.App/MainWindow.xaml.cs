@@ -81,10 +81,8 @@ public partial class MainWindow : Window
 
     private void OnClockTick()
     {
-        var time = $"{_elapsed.Elapsed:mm\\:ss}";
-        TimeLabel.Text = time;
-        var paused = _state == RecorderState.Paused;
-        _frame.SetRecordingStatus(paused ? $"❚❚ Pause  {time}" : $"● {time}", paused);
+        TimeLabel.Text = $"{_elapsed.Elapsed:mm\\:ss}";
+        RefreshFrameStatus();
         foreach (var recorder in _recorders)
             (recorder.Name == "system" ? SystemLevel : MicLevel).Value = recorder.TakePeak();
 
@@ -147,6 +145,15 @@ public partial class MainWindow : Window
     {
         _state = state;
         UpdateControls();
+        if (state is RecorderState.Recording or RecorderState.Paused)
+            RefreshFrameStatus();
+    }
+
+    private void RefreshFrameStatus()
+    {
+        var time = $"{_elapsed.Elapsed:mm\\:ss}";
+        var paused = _state == RecorderState.Paused;
+        _frame.SetRecordingStatus(paused ? $"❚❚ Pause  {time}" : $"● {time}", paused);
     }
 
     private static string KeyName(int virtualKey)
@@ -520,7 +527,7 @@ public partial class MainWindow : Window
             // Ton zuerst, damit er das erste Bild sicher einschließt. Der Überhang wird beim Export abgeschnitten.
             await StartAudioAsync(_recordingSession);
             _clicks = new MouseClickRecorder();
-            _clicks.Start();
+            var clicksTracked = _clicks.Start();
             await StartSegmentAsync();
 
             _elapsed.Restart();
@@ -531,6 +538,8 @@ public partial class MainWindow : Window
                 : $"Aufnahme läuft ({region.Width} × {region.Height}, {_encoder}).";
             if (disk == DiskState.Low)
                 StatusLabel.Text += " Achtung: Der Speicherplatz wird knapp.";
+            if (!clicksTracked)
+                StatusLabel.Text += " Mausklicks werden nicht erfasst.";
         }
         catch (Exception ex) when (ex is InvalidOperationException or IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception)
         {

@@ -71,7 +71,7 @@ public static class ClickOverlay
             // Farben stehen in ASS als Blau-Grün-Rot.
             var colour = click.Right ? "&HE0A030&" : "&H17A3E8&";
             text.Append(CultureInfo.InvariantCulture,
-                $"Dialogue: 0,{Stamp(start)},{Stamp(end)},Click,,0,0,0,,{{\\an7\\pos({click.X},{click.Y})\\1a&HFF&\\3c{colour}\\fscx50\\fscy50\\t(\\fscx120\\fscy120)\\fad(0,150)\\p1}}{Circle(Radius)}{{\\p0}}\n");
+                $"Dialogue: 0,{Stamp(start)},{Stamp(end)},Click,,0,0,0,,{{\\an5\\pos({click.X},{click.Y})\\1a&HFF&\\3c{colour}\\fscx50\\fscy50\\t(\\fscx120\\fscy120)\\fad(0,150)\\p1}}{Circle(Radius)}{{\\p0}}\n");
         }
         return text.ToString();
     }
@@ -82,11 +82,15 @@ public static class ClickOverlay
         return string.Create(CultureInfo.InvariantCulture, $"{total / 360000}:{total / 6000 % 60:00}:{total / 100 % 60:00}.{total % 100:00}");
     }
 
-    /// <summary>Kreis aus vier Bézier-Bögen um den Ursprung, damit \pos die Mitte bestimmt.</summary>
+    /// <summary>
+    /// Kreis aus vier Bézier-Bögen im positiven Bereich. libass misst die Zeichnung ab dem Ursprung,
+    /// mit negativen Koordinaten säße sie trotz \an5 nach links oben versetzt.
+    /// </summary>
     private static string Circle(int r)
     {
         var k = (int)Math.Round(r * 0.5523);
+        int d = 2 * r, a = r - k, b = r + k;
         return string.Create(CultureInfo.InvariantCulture,
-            $"m 0 {-r} b {k} {-r} {r} {-k} {r} 0 b {r} {k} {k} {r} 0 {r} b {-k} {r} {-r} {k} {-r} 0 b {-r} {-k} {-k} {-r} 0 {-r}");
+            $"m {r} 0 b {b} 0 {d} {a} {d} {r} b {d} {b} {b} {d} {r} {d} b {a} {d} 0 {b} 0 {r} b 0 {a} {a} 0 {r} 0");
     }
 }

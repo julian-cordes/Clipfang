@@ -164,6 +164,20 @@ public class AudioTests
     }
 
     [Fact]
+    public void Lost_device_gets_a_readable_message_with_the_end_time()
+    {
+        var text = AudioFailure.Describe("mic", AudioFailure.DeviceInvalidated, "COM error", 75);
+
+        Assert.Equal("Mikrofon: Das Audiogerät wurde getrennt, der Ton endet bei 01:15.", text);
+    }
+
+    [Fact]
+    public void Other_audio_errors_keep_their_message()
+    {
+        Assert.Equal("Systemton: kaputt", AudioFailure.Describe("system", 1, "kaputt", 0));
+    }
+
+    [Fact]
     public void Settings_from_before_the_measured_default_get_the_new_shift()
     {
         var file = Path.GetTempFileName();
