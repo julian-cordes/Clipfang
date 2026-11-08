@@ -17,8 +17,10 @@ public partial class RegionFrameWindow : Window
 
     private static readonly Brush IdleBrush = Freeze(Color.FromRgb(0xE8, 0xA3, 0x17));
     private static readonly Brush RecordingBrush = Freeze(Color.FromRgb(0xD6, 0x2B, 0x2B));
+    private static readonly Brush PausedBrush = Freeze(Color.FromRgb(0x8A, 0x93, 0x9E));
 
     private bool _recording;
+    private string? _statusText;
 
     public RegionFrameWindow()
     {
@@ -96,6 +98,20 @@ public partial class RegionFrameWindow : Window
         Refresh();
     }
 
+    /// <summary>Zeigt Laufzeit und Pause in der Leiste, weil das Hauptfenster während der Aufnahme verdeckt sein kann.</summary>
+    public void SetRecordingStatus(string? text, bool paused)
+    {
+        _statusText = text;
+        if (_recording)
+        {
+            var brush = paused ? PausedBrush : RecordingBrush;
+            TitleBar.Background = brush;
+            foreach (var grip in Root.Children.OfType<Thumb>())
+                grip.Background = brush;
+        }
+        Refresh();
+    }
+
     private void TitleBar_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
     {
         DragMove();
@@ -132,7 +148,7 @@ public partial class RegionFrameWindow : Window
         if (!IsLoaded || PresentationSource.FromVisual(Hole) is null)
             return;
         var r = Region;
-        SizeLabel.Text = $"{r.Width} × {r.Height}";
+        SizeLabel.Text = _statusText ?? $"{r.Width} × {r.Height}";
 
         // Liegt die Leiste über dem Monitorrand, wäre der Rahmen nicht mehr greifbar. Dann rutscht sie
         // in den Bereich hinein; im Bild stört sie dort nicht, weil das Fenster von der Aufnahme ausgeschlossen ist.

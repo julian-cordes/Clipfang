@@ -20,6 +20,9 @@ public sealed record ProxyOptions(string InputPath, string OutputPath, int Width
     public AudioMix? Audio { get; init; }
 }
 
+/// <summary>Hängt die Abschnitte einer Aufnahme ohne Neukodierung aneinander. InputPath ist die Liste für ffmpeg.</summary>
+public sealed record ConcatOptions(string ListPath, string OutputPath) : ExportOptions(ListPath, OutputPath);
+
 public sealed record GifOptions(string InputPath, string OutputPath) : ExportOptions(InputPath, OutputPath)
 {
     public int Fps { get; init; } = 15;
@@ -55,6 +58,7 @@ public static class ExportCommand
         GifOptions gif => [BuildPalette(gif), BuildGif(gif)],
         Mp4Options mp4 => [BuildMp4(mp4)],
         ProxyOptions proxy => [BuildProxy(proxy)],
+        ConcatOptions concat => [BuildConcat(concat)],
         _ => throw new ArgumentOutOfRangeException(nameof(options)),
     };
 
@@ -74,6 +78,13 @@ public static class ExportCommand
     }
 
     private static int Even(double value) => (int)Math.Round(value / 2) * 2;
+
+    /// <summary>Inhalt der Liste für den concat-Demuxer. Ein Apostroph im Pfad muss besonders maskiert werden.</summary>
+    public static string ConcatList(IEnumerable<string> paths) =>
+        string.Concat(paths.Select(p => $"file '{p.Replace('\\', '/').Replace("'", "'\\''")}'\n"));
+
+    private static List<string> BuildConcat(ConcatOptions o) =>
+        ["-hide_banner", "-nostats", "-y", "-loglevel", "error", "-progress", "pipe:1", "-f", "concat", "-safe", "0", "-i", o.InputPath, "-map", "0", "-c", "copy", o.OutputPath];
 
     private static List<string> BuildProxy(ProxyOptions o)
     {

@@ -1,6 +1,8 @@
 ﻿using System.Diagnostics;
 using System.IO;
 using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Input;
 using System.Windows.Threading;
 using GifCreator.App.Interop;
 using GifCreator.Core;
@@ -18,6 +20,18 @@ public partial class MainWindow : Window
     private readonly List<WasapiTrackRecorder> _recorders = [];
 
     private FfmpegTool? _tool;
+    private const int CountdownSeconds = 3;
+
+    private readonly List<RecordedSegment> _segments = [];
+    private RecorderState _state = RecorderState.Idle;
+    private GlobalHotkeys? _hotkeys;
+    private CancellationTokenSource? _countdownCts;
+    private CaptureTarget? _target;
+    private MasterEncoder _encoder;
+    private RecordingSession? _recordingSession;
+    private bool _pickingWindow;
+    private bool _exportRunning;
+    private bool _hasRecording;
     private FfmpegCapture? _capture;
     private RecordingSession? _lastSession;
     private TimeSpan _lastDuration;
@@ -64,7 +78,10 @@ public partial class MainWindow : Window
 
     private void OnClockTick()
     {
-        TimeLabel.Text = $"{_elapsed.Elapsed:mm\\:ss}";
+        var time = $"{_elapsed.Elapsed:mm\\:ss}";
+        TimeLabel.Text = time;
+        var paused = _state == RecorderState.Paused;
+        _frame.SetRecordingStatus(paused ? $"❚❚ Pause  {time}" : $"● {time}", paused);
         foreach (var recorder in _recorders)
             (recorder.Name == "system" ? SystemLevel : MicLevel).Value = recorder.TakePeak();
     }
@@ -89,12 +106,141 @@ public partial class MainWindow : Window
         MouseCheck.Unchecked += MouseCheck_Changed;
         RebuildSourceBox();
         SetupAudioControls();
+        SetupHotkeyBoxes();
+        // Hier und nicht in SourceInitialized: Mit SizeToContent kommt Loaded zuerst.
+        _hotkeys = new GlobalHotkeys(this, OnHotkey);
+        RegisterHotkeys();
 
         _tool = FfmpegTool.Locate(_settings.FfmpegPath);
         if (_tool is null)
-        {
-            RecordButton.IsEnabled = false;
             StatusLabel.Text = "ffmpeg nicht gefunden. Bitte installieren (winget install Gyan.FFmpeg) und die App neu starten.";
+        UpdateControls();
+    }
+
+    /// <summary>Alle Knöpfe folgen dem Aufnahmezustand. Diese Stelle ist die einzige, die sie schaltet.</summary>
+    private void UpdateControls()
+    {
+        var idle = _state == RecorderState.Idle;
+        RecordButton.IsEnabled = idle && !_pickingWindow && !_exportRunning && _tool is not null;
+        StopButton.IsEnabled = _state is RecorderState.Countdown or RecorderState.Recording or RecorderState.Paused;
+        PauseButton.IsEnabled = _state is RecorderState.Recording or RecorderState.Paused;
+        PauseButton.Content = _state == RecorderState.Paused ? "▶ Weiter" : "❚❚ Pause";
+        EditButton.IsEnabled = idle && !_pickingWindow && _hasRecording;
+        SourceBox.IsEnabled = PickWindowButton.IsEnabled = MouseCheck.IsEnabled =
+            SystemAudioCheck.IsEnabled = SystemDeviceBox.IsEnabled = MicCheck.IsEnabled = MicDeviceBox.IsEnabled =
+            StartStopHotkeyBox.IsEnabled = PauseHotkeyBox.IsEnabled = idle && !_pickingWindow;
+    }
+
+    private void SetState(RecorderState state)
+    {
+        _state = state;
+        UpdateControls();
+    }
+
+    private static string KeyName(int virtualKey)
+    {
+        var key = KeyInterop.KeyFromVirtualKey(virtualKey);
+        return key is >= Key.D0 and <= Key.D9 ? (key - Key.D0).ToString() : key.ToString();
+    }
+
+    private void SetupHotkeyBoxes()
+    {
+        StartStopHotkeyBox.Text = _settings.StartStopHotkey.Describe(KeyName);
+        PauseHotkeyBox.Text = _settings.PauseHotkey.Describe(KeyName);
+        foreach (var box in new[] { StartStopHotkeyBox, PauseHotkeyBox })
+        {
+            box.PreviewKeyDown += HotkeyBox_PreviewKeyDown;
+            // Solange ein Feld den Fokus hat, darf die alte Kombination nicht auslösen.
+            box.GotKeyboardFocus += (_, _) =>
+            {
+                _hotkeys?.Unregister(GlobalHotkeys.StartStop);
+                _hotkeys?.Unregister(GlobalHotkeys.Pause);
+            };
+            box.LostKeyboardFocus += (_, _) => RegisterHotkeys();
+        }
+    }
+
+    private void RegisterHotkeys()
+    {
+        if (_hotkeys is null)
+            return;
+        var failed = new List<string>();
+        if (!_hotkeys.Register(GlobalHotkeys.StartStop, _settings.StartStopHotkey))
+            failed.Add(_settings.StartStopHotkey.Describe(KeyName));
+        if (!_hotkeys.Register(GlobalHotkeys.Pause, _settings.PauseHotkey))
+            failed.Add(_settings.PauseHotkey.Describe(KeyName));
+        if (failed.Count > 0)
+            StatusLabel.Text = $"Tastenkürzel nicht verfügbar, vermutlich von einem anderen Programm belegt: {string.Join(", ", failed)}. Die Knöpfe funktionieren weiter.";
+    }
+
+    private void HotkeyBox_PreviewKeyDown(object sender, KeyEventArgs e)
+    {
+        var key = e.Key == Key.System ? e.SystemKey : e.Key;
+        if (key == Key.Tab)
+            return;
+        e.Handled = true;
+        if (key is Key.LeftCtrl or Key.RightCtrl or Key.LeftShift or Key.RightShift or Key.LeftAlt or Key.RightAlt or Key.LWin or Key.RWin)
+            return;
+
+        var binding = new HotkeyBinding((int)Keyboard.Modifiers, KeyInterop.VirtualKeyFromKey(key));
+        var box = (TextBox)sender;
+        var other = box == StartStopHotkeyBox ? _settings.PauseHotkey : _settings.StartStopHotkey;
+        if (!binding.IsValid)
+        {
+            StatusLabel.Text = "Bitte eine Kombination mit Strg, Umschalt, Alt oder Win wählen, oder eine F-Taste.";
+            return;
+        }
+        if (binding == other)
+        {
+            StatusLabel.Text = "Diese Kombination ist schon vergeben.";
+            return;
+        }
+
+        if (box == StartStopHotkeyBox)
+            _settings.StartStopHotkey = binding;
+        else
+            _settings.PauseHotkey = binding;
+        _settings.Save();
+        box.Text = binding.Describe(KeyName);
+        StatusLabel.Text = $"Tastenkürzel gesetzt: {box.Text}.";
+        Keyboard.ClearFocus();
+    }
+
+    private void OnHotkey(int id)
+    {
+        switch (id)
+        {
+            case GlobalHotkeys.StartStop:
+                Execute(RecordingFlow.OnStartStop(_state));
+                break;
+            case GlobalHotkeys.Pause:
+                Execute(RecordingFlow.OnPause(_state));
+                break;
+            case GlobalHotkeys.Escape:
+                _countdownCts?.Cancel();
+                break;
+        }
+    }
+
+    private void Execute(RecorderAction action)
+    {
+        switch (action)
+        {
+            case RecorderAction.BeginCountdown when RecordButton.IsEnabled:
+                _ = BeginRecordingAsync();
+                break;
+            case RecorderAction.CancelCountdown:
+                _countdownCts?.Cancel();
+                break;
+            case RecorderAction.Stop:
+                _ = FinishRecordingAsync(null);
+                break;
+            case RecorderAction.Pause:
+                _ = PauseAsync();
+                break;
+            case RecorderAction.Resume:
+                _ = ResumeAsync();
+                break;
         }
     }
 
@@ -178,8 +324,8 @@ public partial class MainWindow : Window
         var before = CurrentRegion;
         var frameBefore = _frame.Region;
         var previousStatus = StatusLabel.Text;
-        SetSourceControlsEnabled(false);
-        RecordButton.IsEnabled = false;
+        _pickingWindow = true;
+        UpdateControls();
         StatusLabel.Text = "Fenster anklicken. Esc oder Rechtsklick bricht ab.";
 
         // Auch im Monitormodus zeigt der Rahmen beim Überfahren, was aufgenommen würde.
@@ -206,8 +352,8 @@ public partial class MainWindow : Window
                 SaveRegion();
             }
             SyncSourceBox();
-            SetSourceControlsEnabled(true);
-            RecordButton.IsEnabled = _tool is not null;
+            _pickingWindow = false;
+            UpdateControls();
             StatusLabel.Text = target is null
                 ? previousStatus
                 : target.WasClipped
@@ -222,10 +368,6 @@ public partial class MainWindow : Window
         _settings.DrawMouse = MouseCheck.IsChecked == true;
         _settings.Save();
     }
-
-    private void SetSourceControlsEnabled(bool enabled) =>
-        SourceBox.IsEnabled = PickWindowButton.IsEnabled = MouseCheck.IsEnabled =
-            SystemAudioCheck.IsEnabled = SystemDeviceBox.IsEnabled = MicCheck.IsEnabled = MicDeviceBox.IsEnabled = enabled;
 
     private void SetupAudioControls()
     {
@@ -295,14 +437,12 @@ public partial class MainWindow : Window
         }
     }
 
-    /// <summary>Beendet die Tonspuren und legt ihre Lage zum Bild in der Sitzung ab. Gibt Warnungen zurück.</summary>
-    private string StopAudio(RecordingSession? session, double videoZero)
+    private List<AudioTrackInfo> StopAudio(double videoZero)
     {
         var tracks = _recorders.Select(r => r.Stop(videoZero)).ToList();
         _recorders.Clear();
         SystemLevel.Value = MicLevel.Value = 0;
-        session?.SaveAudioTracks(tracks);
-        return string.Join(" ", tracks.Select(t => t.Error).OfType<string>());
+        return tracks;
     }
 
     /// <summary>Editor mittig auf dem Monitor des Hauptfensters, nicht dort, wo gerade die Maus steht.</summary>
@@ -318,11 +458,14 @@ public partial class MainWindow : Window
         window.Top = Math.Max(monitor.Y / scale, monitor.Y / scale + (monitor.Height / scale - height) / 2);
     }
 
-    private async void Record_Click(object sender, RoutedEventArgs e)
-    {
-        if (_tool is null)
-            return;
+    private void Record_Click(object sender, RoutedEventArgs e) => Execute(RecordingFlow.OnStartStop(_state));
 
+    private void Stop_Click(object sender, RoutedEventArgs e) => Execute(RecordingFlow.OnStartStop(_state));
+
+    private void Pause_Click(object sender, RoutedEventArgs e) => Execute(RecordingFlow.OnPause(_state));
+
+    private async Task BeginRecordingAsync()
+    {
         var target = RegionResolver.Resolve(CurrentRegion, DxgiOutputs.Enumerate());
         if (target is null)
         {
@@ -330,102 +473,199 @@ public partial class MainWindow : Window
             return;
         }
 
-        RecordButton.IsEnabled = false;
-        SetSourceControlsEnabled(false);
-        EditButton.IsEnabled = false;
-        StatusLabel.Text = "Starte Aufnahme…";
+        SetState(RecorderState.Countdown);
+        StatusLabel.Text = "Countdown läuft. Esc bricht ab.";
         if (_editor is not null)
             await _editor.CloseAndWaitAsync();
         _frame.SetRecording(true);
         SaveRegion();
 
-        FfmpegCapture? capture = null;
+        // Läuft schon während des Countdowns, damit nach der „1“ möglichst wenig Zeit vergeht.
+        var region = target.MonitorRelative;
+        var probe = EncoderProbe.FindAsync(_tool!, region.Width, region.Height);
+        if (!await RunCountdownAsync(target))
+        {
+            LeaveRecording();
+            StatusLabel.Text = "Countdown abgebrochen.";
+            return;
+        }
+
+        SetState(RecorderState.Starting);
+        StatusLabel.Text = "Starte Aufnahme…";
         try
         {
-            var region = target.MonitorRelative;
-            var encoder = await EncoderProbe.FindAsync(_tool, region.Width, region.Height);
-            var session = RecordingSession.Create();
-            capture = new FfmpegCapture(_tool, new CaptureRequest(target, encoder, session.MasterPath, DrawMouse: _settings.DrawMouse));
-            capture.Faulted += OnCaptureFaulted;
+            _encoder = await probe;
+            _target = target;
+            _recordingSession = RecordingSession.Create();
+            _segments.Clear();
             // Ton zuerst, damit er das erste Bild sicher einschließt. Der Überhang wird beim Export abgeschnitten.
-            await StartAudioAsync(session);
-            await capture.StartAsync();
+            await StartAudioAsync(_recordingSession);
+            await StartSegmentAsync();
 
-            _capture = capture;
-            _lastSession = session;
             _elapsed.Restart();
             _clock.Start();
-            StopButton.IsEnabled = true;
+            SetState(RecorderState.Recording);
             StatusLabel.Text = target.WasClipped
                 ? $"Aufnahme läuft ({region.Width} × {region.Height}, auf einen Monitor begrenzt)."
-                : $"Aufnahme läuft ({region.Width} × {region.Height}, {encoder}).";
+                : $"Aufnahme läuft ({region.Width} × {region.Height}, {_encoder}).";
         }
         catch (Exception ex) when (ex is InvalidOperationException or IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception)
         {
-            StopAudio(null, 0);
-            if (capture is not null)
-                await capture.DisposeAsync();
-            ResetToIdle();
+            StopAudio(0);
+            LeaveRecording();
             StatusLabel.Text = $"Aufnahme konnte nicht starten: {ex.Message}";
         }
     }
 
-    private void OnCaptureFaulted(string message) => Dispatcher.Invoke(() =>
+    private async Task<bool> RunCountdownAsync(CaptureTarget target)
     {
-        _clock.Stop();
-        _elapsed.Stop();
-        _capture = null;
-        StopAudio(null, 0);
-        ResetToIdle();
-        StatusLabel.Text = message;
-    });
+        using var cts = new CancellationTokenSource();
+        _countdownCts = cts;
+        _hotkeys?.RegisterEscape();
+        try
+        {
+            var scale = NativeMethods.DpiScale(this);
+            var area = target.DesktopRegion;
+            var window = new CountdownWindow((area.X + area.Width / 2.0) / scale, (area.Y + area.Height / 2.0) / scale);
+            return await window.RunAsync(CountdownSeconds, cts.Token);
+        }
+        finally
+        {
+            _hotkeys?.Unregister(GlobalHotkeys.Escape);
+            _countdownCts = null;
+        }
+    }
 
-    private async void Stop_Click(object sender, RoutedEventArgs e)
+    /// <summary>Startet ffmpeg für den nächsten Abschnitt und kehrt nach dem ersten Bild zurück.</summary>
+    private async Task StartSegmentAsync()
+    {
+        var path = _recordingSession!.SegmentPath(_segments.Count);
+        var capture = new FfmpegCapture(_tool!, new CaptureRequest(_target!, _encoder, path, DrawMouse: _settings.DrawMouse));
+        capture.Faulted += OnCaptureFaulted;
+        try
+        {
+            await capture.StartAsync();
+        }
+        catch
+        {
+            await capture.DisposeAsync();
+            throw;
+        }
+        _capture = capture;
+    }
+
+    private async Task StopSegmentAsync()
     {
         var capture = _capture;
         if (capture is null)
             return;
-
-        StopButton.IsEnabled = false;
-        StatusLabel.Text = "Beende Aufnahme…";
-        _clock.Stop();
-        _elapsed.Stop();
         _capture = null;
-        _lastDuration = _elapsed.Elapsed;
-
         try
         {
             await capture.StopAsync();
-            // Der Ton läuft etwas nach, damit das letzte Bild nicht ohne Ton bleibt.
-            await Task.Delay(300);
-            var warnings = StopAudio(_lastSession, capture.VideoZeroSeconds);
-            EditButton.IsEnabled = true;
-            StatusLabel.Text = warnings.Length > 0
-                ? $"Aufnahme fertig ({_lastDuration:mm\\:ss}). Ton: {warnings}"
-                : $"Aufnahme fertig ({_lastDuration:mm\\:ss}).";
-            OpenEditor();
-        }
-        catch (Exception ex) when (ex is InvalidOperationException or IOException or UnauthorizedAccessException)
-        {
-            StopAudio(null, 0);
-            StatusLabel.Text = ex.Message;
+            _segments.Add(new RecordedSegment(_recordingSession!.SegmentPath(_segments.Count), capture.VideoZeroSeconds));
         }
         finally
         {
             await capture.DisposeAsync();
-            ResetToIdle(keepExport: true);
         }
     }
 
-    private void ResetToIdle(bool keepExport = false)
+    private async Task PauseAsync()
     {
-        _frame.SetRecording(false);
-        SetSourceControlsEnabled(true);
-        RecordButton.IsEnabled = _tool is not null;
-        StopButton.IsEnabled = false;
-        if (!keepExport)
-            EditButton.IsEnabled = false;
+        SetState(RecorderState.Pausing);
+        _elapsed.Stop();
+        try
+        {
+            await StopSegmentAsync();
+            SetState(RecorderState.Paused);
+            StatusLabel.Text = "Pausiert.";
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or IOException)
+        {
+            await FinishRecordingAsync(ex.Message);
+        }
     }
+
+    private async Task ResumeAsync()
+    {
+        SetState(RecorderState.Resuming);
+        StatusLabel.Text = "Setze fort…";
+        try
+        {
+            await StartSegmentAsync();
+            _elapsed.Start();
+            SetState(RecorderState.Recording);
+            StatusLabel.Text = "Aufnahme läuft.";
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception)
+        {
+            await FinishRecordingAsync($"Fortsetzen fehlgeschlagen: {ex.Message}");
+        }
+    }
+
+    /// <summary>Beendet die Aufnahme, fügt die Abschnitte zusammen und öffnet den Editor.</summary>
+    private async Task FinishRecordingAsync(string? warning)
+    {
+        SetState(RecorderState.Stopping);
+        StatusLabel.Text = "Beende Aufnahme…";
+        _clock.Stop();
+        _elapsed.Stop();
+        _lastDuration = _elapsed.Elapsed;
+        var session = _recordingSession!;
+
+        try
+        {
+            await StopSegmentAsync();
+            // Der Ton läuft etwas nach, damit das letzte Bild nicht ohne Ton bleibt.
+            await Task.Delay(300);
+            var tracks = StopAudio(_segments.FirstOrDefault()?.VideoZeroSeconds ?? 0);
+            if (_segments.Count == 0)
+                throw new InvalidOperationException(warning ?? "Es wurde kein Bild aufgenommen.");
+
+            if (_segments.Count > 1)
+                StatusLabel.Text = "Füge Abschnitte zusammen…";
+            var merged = await SegmentMerger.MergeAsync(_tool!, session, _segments, tracks);
+            session.SaveAudioTracks(merged);
+
+            _lastSession = session;
+            _hasRecording = true;
+            var problems = string.Join(" ", new[] { warning }.Concat(merged.Select(t => t.Error)).OfType<string>());
+            LeaveRecording();
+            StatusLabel.Text = problems.Length > 0
+                ? $"Aufnahme fertig ({_lastDuration:mm\\:ss}). Hinweis: {problems}"
+                : $"Aufnahme fertig ({_lastDuration:mm\\:ss}).";
+            OpenEditor();
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception)
+        {
+            StopAudio(0);
+            LeaveRecording();
+            StatusLabel.Text = ex.Message;
+        }
+    }
+
+    private void LeaveRecording()
+    {
+        _frame.SetRecordingStatus(null, false);
+        _frame.SetRecording(false);
+        SetState(RecorderState.Idle);
+    }
+
+    /// <summary>ffmpeg ist unerwartet beendet worden. Was bis dahin aufgenommen wurde, bleibt erhalten.</summary>
+    private void OnCaptureFaulted(string message) => Dispatcher.Invoke(() =>
+    {
+        var capture = _capture;
+        if (capture is null)
+            return;
+        _capture = null;
+
+        var path = _recordingSession!.SegmentPath(_segments.Count);
+        if (new FileInfo(path) is { Exists: true, Length: > 0 })
+            _segments.Add(new RecordedSegment(path, capture.VideoZeroSeconds));
+        _ = capture.DisposeAsync();
+        _ = FinishRecordingAsync(message);
+    });
 
     private void Edit_Click(object sender, RoutedEventArgs e) => OpenEditor();
 
@@ -442,12 +682,17 @@ public partial class MainWindow : Window
         // Ohne Owner, sonst holt das Editorfenster das Hauptfenster mit nach vorn.
         var editor = new EditorWindow(_tool, _lastSession, _settings);
         CenterOnCurrentMonitor(editor, 720, 740);
-        editor.ExportRunningChanged += running => UpdateRecordAfterEditor(!running);
+        editor.ExportRunningChanged += running =>
+        {
+            _exportRunning = running;
+            UpdateControls();
+        };
         editor.Closed += (_, _) =>
         {
             _editor = null;
+            _exportRunning = false;
             _frame.Topmost = true;
-            UpdateRecordAfterEditor(true);
+            UpdateControls();
         };
         _editor = editor;
         // Der Rahmen liegt nur vor und während einer Aufnahme über allem.
@@ -455,16 +700,10 @@ public partial class MainWindow : Window
         editor.Show();
     }
 
-    /// <summary>Während eine neue Aufnahme startet oder läuft, darf das Editorfenster den Knopf nicht wieder freigeben.</summary>
-    private void UpdateRecordAfterEditor(bool enabled)
-    {
-        if (_capture is null && SourceBox.IsEnabled)
-            RecordButton.IsEnabled = enabled;
-    }
-
     private async void OnClosing(object? sender, System.ComponentModel.CancelEventArgs e)
     {
         SavePosition();
+        _countdownCts?.Cancel();
         if (_editor is { } editor)
         {
             // Erst alle Export-Prozesse beenden, sonst blieben sie und halbfertige Dateien zurück.
@@ -480,11 +719,14 @@ public partial class MainWindow : Window
             e.Cancel = true;
             _capture = null;
             _clock.Stop();
-            StopAudio(null, 0);
+            StopAudio(0);
             await capture.DisposeAsync();
             Close();
             return;
         }
+        // Auch während einer Pause laufen die Tonspuren noch.
+        StopAudio(0);
+        _hotkeys?.Dispose();
         _frame.Close();
     }
 }

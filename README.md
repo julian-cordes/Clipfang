@@ -7,12 +7,13 @@ Die Oberfläche ist auf Deutsch.
 ## Funktionen
 
 - **Aufnahmebereich:** frei ziehbarer Rahmen, ganzer Monitor oder ein Fenster per Klick, mit Größenvorgaben
+- **Steuerung:** globale, änderbare Tastenkürzel, Countdown 3-2-1 (mit Esc abbrechbar), Pause und Fortsetzen
 - **Ton:** Systemton und Mikrofon getrennt zuschaltbar, mit Geräteauswahl und Pegelanzeige
 - **Vorschau und Schnitt:** Anfang und Ende bildgenau einstellen, Ton in der Vorschau zuschaltbar
 - **Export als GIF oder MP4:** Bildrate, Breite und Qualität einstellbar, Größenschätzung vorab, Fortschritt in Prozent und Abbruch
 - **Beim MP4:** Lautstärke je Tonspur und Ton-Versatz
 
-Geplant sind globale Hotkeys, ein Countdown, Pause und Fortsetzen sowie eine Klick-Markierung.
+Geplant ist eine Klick-Markierung.
 
 ## Installation
 
@@ -40,7 +41,7 @@ dotnet run --project src\GifCreator.App
 
 1. Rahmen platzieren oder unter **Quelle** einen Monitor oder ein Fenster wählen.
 2. Bei Bedarf Systemton oder Mikrofon anhaken.
-3. **Aufnehmen**, danach **Stopp**.
+3. **Aufnehmen** oder Strg+Umschalt+F9, nach dem Countdown läuft die Aufnahme. Strg+Umschalt+F10 pausiert und setzt fort, Strg+Umschalt+F9 beendet. Die Kürzel lassen sich im Hauptfenster ändern.
 4. Im Fenster **Vorschau und Export** zuschneiden, Format wählen und exportieren.
 
 Aufnahmen und Einstellungen liegen unter `%LOCALAPPDATA%\GifCreator`. Die Masterdateien sind verlustfrei und können groß werden.

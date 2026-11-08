@@ -278,6 +278,47 @@ public sealed class ExportIntegrationTests : IDisposable
     }
 
     [Fact]
+    public async Task Pause_merges_segments_and_cuts_the_pause_out_of_the_sound()
+    {
+        var session = new RecordingSession(_dir);
+        // Zwei Abschnitte von je 2 s mit 5 s Pause dazwischen. Der Ton läuft durch und startet 1 s vor dem ersten Bild.
+        foreach (var index in new[] { 0, 1 })
+        {
+            Run(_tool.FfmpegPath, "-hide_banner", "-y", "-loglevel", "error", "-f", "lavfi", "-i", "testsrc2=s=320x240:r=30:d=2",
+                "-pix_fmt", "yuv444p", "-c:v", "libx264", "-preset", "ultrafast", "-qp", "0", session.SegmentPath(index));
+        }
+        // Der Ton liegt 1 s nach dem Beginn von Abschnitt 2, also bei 2 + 1 = 3 s auf dem Master.
+        const double videoZero = 100;
+        var beepAt = 1 + 2 + 5 + 1.0;
+        var wav = CreateBeepWav("system.wav", 12, beepAt);
+        var tracks = new[] { new Core.Audio.AudioTrackInfo("system", "system.wav", -1, 48000, 12 * 48000, null, 0, null) };
+        var segments = new[] { new RecordedSegment(session.SegmentPath(0), videoZero), new RecordedSegment(session.SegmentPath(1), videoZero + 7) };
+
+        var merged = await SegmentMerger.MergeAsync(_tool, session, segments, tracks);
+
+        Assert.Equal(0, merged[0].StartSeconds);
+        var master = await MediaProbe.ReadAsync(_tool, session.MasterPath);
+        Assert.InRange(master.Duration, 3.9, 4.1);
+        Assert.False(File.Exists(session.SegmentPath(0)));
+        var output = Path_("o.mp4");
+        await Exporter.RunAsync(_tool, new Mp4Options(session.MasterPath, output) { Audio = new AudioMix([new AudioSource(wav, 0, 1)], 0, master.Duration) });
+        Assert.InRange(FirstSoundAt(output), 3.0 - 0.05, 3.0 + 0.05);
+    }
+
+    [Fact]
+    public async Task Single_segment_is_only_renamed_and_keeps_its_audio_position()
+    {
+        var session = new RecordingSession(_dir);
+        File.Copy(CreateMaster(), session.SegmentPath(0));
+        var tracks = new[] { new Core.Audio.AudioTrackInfo("system", "system.wav", -0.3, 48000, 1000, null, 0, null) };
+
+        var merged = await SegmentMerger.MergeAsync(_tool, session, [new RecordedSegment(session.SegmentPath(0), 5)], tracks);
+
+        Assert.Equal(-0.3, merged[0].StartSeconds);
+        Assert.True(File.Exists(session.MasterPath));
+    }
+
+    [Fact]
     public async Task Successful_gif_export_removes_the_palette()
     {
         var options = new GifOptions(CreateMaster(), Path_("o.gif"));

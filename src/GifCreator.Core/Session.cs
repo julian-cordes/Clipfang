@@ -37,6 +37,8 @@ public sealed record RecordingSession(string Directory)
     public string SystemAudioPath => Path.Combine(Directory, "system.wav");
     public string MicAudioPath => Path.Combine(Directory, "mic.wav");
     private string InfoPath => Path.Combine(Directory, "session.json");
+    public string SegmentListPath => Path.Combine(Directory, "segments.txt");
+    public string SegmentPath(int index) => Path.Combine(Directory, $"segment-{index:000}.mkv");
 
     public void SaveAudioTracks(IReadOnlyList<AudioTrackInfo> tracks) =>
         File.WriteAllText(InfoPath, JsonSerializer.Serialize(tracks, new JsonSerializerOptions { WriteIndented = true }));
@@ -83,6 +85,8 @@ public sealed class AppSettings
     /// <summary>Negativ legt den Ton früher. Gemessen lag das Bild 57 bis 89 ms vor dem Ton.</summary>
     public int AudioShiftMs { get; set; } = -70;
     public bool PreviewAudio { get; set; }
+    public HotkeyBinding StartStopHotkey { get; set; } = HotkeyBinding.DefaultStartStop;
+    public HotkeyBinding PauseHotkey { get; set; } = HotkeyBinding.DefaultPause;
     public double? MainWindowLeft { get; set; }
     public double? MainWindowTop { get; set; }
 
