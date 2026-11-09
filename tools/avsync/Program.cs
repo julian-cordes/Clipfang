@@ -17,15 +17,15 @@ static class P
         public WaveFormat WaveFormat { get; }
         public BeepProvider(int rate, int ch) { _rate = rate; _ch = ch; WaveFormat = WaveFormat.CreateIeeeFloatWaveFormat(rate, ch); }
         public void Trigger() => Volatile.Write(ref _left, _rate / 10);
-        public int Read(float[] b, int off, int count)
+        public int Read(Span<float> b)
         {
-            for (int i = 0; i < count / _ch; i++)
+            for (int i = 0; i < b.Length / _ch; i++)
             {
                 float s = 0;
                 if (_left > 0) { s = 0.15f * MathF.Sin(2 * MathF.PI * 1000 * _pos++ / _rate); _left--; }
-                for (int c = 0; c < _ch; c++) b[off + i * _ch + c] = s;
+                for (int c = 0; c < _ch; c++) b[i * _ch + c] = s;
             }
-            return count;
+            return b.Length;
         }
     }
 
@@ -49,7 +49,7 @@ static class P
 
         // Stiller Strom, der auch den Piepton liefert: haelt den Loopback am Laufen.
         var beep = new BeepProvider(mix.SampleRate, mix.Channels);
-        using var outp = new WasapiOut(dev, AudioClientShareMode.Shared, true, 20);
+        using var outp = new WasapiPlayerBuilder().WithDevice(dev).WithSharedMode().WithEventSync().WithLatency(20).Build();
         outp.Init(beep.ToWaveProvider());
         outp.Play();
 
@@ -142,7 +142,7 @@ static class P
             aDur = r.TotalTime.TotalSeconds;
             var buf = new float[r.WaveFormat.SampleRate * r.WaveFormat.Channels];
             long n = 0; double last = -10; int rd; int ch = r.WaveFormat.Channels; double sr = r.WaveFormat.SampleRate;
-            while ((rd = r.Read(buf, 0, buf.Length)) > 0)
+            while ((rd = r.Read(buf.AsSpan())) > 0)
             {
                 for (int i = 0; i < rd; i += ch, n++)
                 {

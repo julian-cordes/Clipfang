@@ -89,7 +89,7 @@ public sealed class WasapiTrackRecorder(AudioSourceRequest request)
     private void Run()
     {
         WaveFileWriter? writer = null;
-        WasapiOut? keepAlive = null;
+        WasapiPlayer? keepAlive = null;
         try
         {
             using var enumerator = new MMDeviceEnumerator();
@@ -111,6 +111,9 @@ public sealed class WasapiTrackRecorder(AudioSourceRequest request)
 
             Loop(capture, writer, format, _timeline);
             client.Stop();
+            // Noch innerhalb des using: Der Player braucht beim Aufräumen sein Gerät.
+            keepAlive?.Dispose();
+            keepAlive = null;
         }
         catch (Exception e) when (e is COMException or InvalidOperationException or IOException or UnauthorizedAccessException or ArgumentException or InvalidCastException)
         {
@@ -135,10 +138,10 @@ public sealed class WasapiTrackRecorder(AudioSourceRequest request)
     }
 
     /// <summary>Ohne laufende Ausgabe liefert Loopback keine Daten, die Tonspur würde sonst zu kurz.</summary>
-    private static WasapiOut StartSilence(MMDevice device)
+    private static WasapiPlayer StartSilence(MMDevice device)
     {
         using var client = device.CreateAudioClient();
-        var output = new WasapiOut(device, AudioClientShareMode.Shared, true, 20);
+        var output = new WasapiPlayerBuilder().WithDevice(device).WithSharedMode().WithEventSync().WithLatency(20).Build();
         output.Init(new SilenceProvider(client.MixFormat));
         output.Play();
         return output;
