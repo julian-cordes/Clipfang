@@ -1,4 +1,4 @@
-# GIF-Creator
+# Clipfang
 
 Bildschirmrecorder für Windows. Eine Aufnahme landet zuerst in einer Masterdatei in voller Qualität. Schnitt, Format, Bildrate und Größe legst du erst danach fest, aus einer Aufnahme können also GIF und MP4 entstehen.
 
@@ -34,13 +34,13 @@ Repository klonen und starten:
 ```powershell
 git clone <repo-url>
 cd GIF-Creator
-dotnet run --project src\GifCreator.App
+dotnet run --project src\Clipfang.App
 ```
 
 Oder als einzelne `.exe` bauen (.NET muss dann auf dem Zielrechner nicht installiert sein, ffmpeg weiterhin schon):
 
 ```powershell
-dotnet publish src\GifCreator.App -c Release -r win-x64 --self-contained -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:EnableCompressionInSingleFile=true -o publish
+dotnet publish src\Clipfang.App -c Release -r win-x64 --self-contained -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:EnableCompressionInSingleFile=true -o publish
 ```
 
 ## Benutzung
@@ -50,20 +50,20 @@ dotnet publish src\GifCreator.App -c Release -r win-x64 --self-contained -p:Publ
 3. **Aufnehmen** oder Strg+Umschalt+F9, nach dem Countdown läuft die Aufnahme. Strg+Umschalt+F10 pausiert und setzt fort, Strg+Umschalt+F9 beendet. Die Kürzel lassen sich im Hauptfenster ändern.
 4. Im Fenster **Vorschau und Export** zuschneiden, Format wählen und exportieren.
 
-Aufnahmen und Einstellungen liegen unverschlüsselt unter `%LOCALAPPDATA%\GifCreator`. Die Masterdateien sind verlustfrei und können groß werden. Mit einer AMD-Grafikkarte sind sie in 4:2:0 und nahezu verlustfrei, weil dieser Encoder kein verlustfreies 4:4:4 kann.
+Aufnahmen und Einstellungen liegen unverschlüsselt unter `%LOCALAPPDATA%\Clipfang`. Die Masterdateien sind verlustfrei und können groß werden. Mit einer AMD-Grafikkarte sind sie in 4:2:0 und nahezu verlustfrei, weil dieser Encoder kein verlustfreies 4:4:4 kann.
 
 Eigene Fenster der App erscheinen nicht in der Aufnahme.
 
 ## Entwicklung
 
 ```powershell
-dotnet build GifCreator.sln
-dotnet test GifCreator.sln
+dotnet build Clipfang.sln
+dotnet test Clipfang.sln
 ```
 
 Die Tests rufen ffmpeg und ffprobe echt auf, beide müssen also installiert sein.
 
-Mit der Umgebungsvariable `GIFCREATOR_DATA_DIR` nutzt die App einen anderen Datenordner, zum Beispiel für Testläufe.
+Mit der Umgebungsvariable `CLIPFANG_DATA_DIR` nutzt die App einen anderen Datenordner, zum Beispiel für Testläufe.
 
 ## Lizenz
 
