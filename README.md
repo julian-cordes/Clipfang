@@ -43,6 +43,14 @@ Oder als einzelne `.exe` bauen (.NET muss dann auf dem Zielrechner nicht install
 dotnet publish src\Clipfang.App -c Release -r win-x64 --self-contained -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:EnableCompressionInSingleFile=true -o publish
 ```
 
+Setup bauen (Installation pro Benutzer, braucht Inno Setup 6: `winget install -e --id JRSoftware.InnoSetup --scope user`):
+
+```powershell
+.\installer\build.ps1
+```
+
+Das Setup landet in `dist\Clipfang-Setup-<Version>.exe`. Es ist nicht signiert, Windows SmartScreen warnt deshalb beim ersten Start. Der Datenordner bleibt beim Deinstallieren erhalten.
+
 ## Benutzung
 
 1. Rahmen platzieren oder unter **Quelle** einen Monitor oder ein Fenster wählen.
