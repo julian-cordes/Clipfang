@@ -4,7 +4,8 @@ public enum ExportFormat { Gif, Mp4 }
 
 public enum ExportQuality { High, Medium, Low }
 
-/// <summary>Was im Exportfenster eingestellt ist, unabhängig von Dateipfaden und Schnitt.</summary>
+/// <summary>Was im Exportfenster eingestellt ist, unabhängig von Dateipfaden und Schnitt.
+/// <see cref="Fps"/> gilt nur für GIF: MP4 behält immer die Bildrate des Masters, weniger Bilder sparen dort kaum Platz.</summary>
 public sealed record ExportChoice(ExportFormat Format, int Fps, int? MaxWidth, ExportQuality Quality, bool Loop = true)
 {
     public string Extension => Format == ExportFormat.Gif ? ".gif" : ".mp4";
@@ -19,7 +20,7 @@ public sealed record ExportChoice(ExportFormat Format, int Fps, int? MaxWidth, E
         {
             return new Mp4Options(inputPath, outputPath)
             {
-                Fps = Fps,
+                Fps = TrimRange.MasterFps,
                 MaxWidth = MaxWidth,
                 TrimStart = trimStart,
                 TrimEnd = trimEnd,

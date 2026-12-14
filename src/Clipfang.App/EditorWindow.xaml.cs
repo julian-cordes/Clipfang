@@ -171,13 +171,14 @@ public partial class EditorWindow : Window
 
     private static T Selected<T>(ComboBox box) => ((Option<T>)box.SelectedItem).Value;
 
-    /// <summary>GIF und MP4 merken sich getrennte Bildraten. Endlos gibt es nur beim GIF.</summary>
+    /// <summary>Bildrate und Endlos gibt es nur beim GIF, MP4 übernimmt die Bildrate des Masters.</summary>
     private void ApplyFormatDefaults()
     {
         var gif = Selected<ExportFormat>(FormatBox) == ExportFormat.Gif;
         _syncing = true;
-        Select(FpsBox, gif ? _settings.GifFps : _settings.Mp4Fps);
+        Select(FpsBox, _settings.GifFps);
         _syncing = false;
+        FpsLabel.Visibility = FpsBox.Visibility = gif ? Visibility.Visible : Visibility.Collapsed;
         LoopCheck.IsEnabled = gif;
         AudioPanel.IsEnabled = !gif;
         var problems = string.Join(" ", _tracks.Select(t => t.Error).OfType<string>());
@@ -199,8 +200,6 @@ public partial class EditorWindow : Window
         _settings.ExportFormat = choice.Format;
         if (choice.Format == ExportFormat.Gif)
             _settings.GifFps = choice.Fps;
-        else
-            _settings.Mp4Fps = choice.Fps;
         _settings.ExportMaxWidth = choice.MaxWidth;
         _settings.ExportQuality = choice.Quality;
         _settings.GifLoop = LoopCheck.IsChecked == true;

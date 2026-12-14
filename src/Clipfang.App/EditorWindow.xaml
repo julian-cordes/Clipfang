@@ -54,7 +54,7 @@
             <StackPanel Orientation="Horizontal" Margin="0,10,0,0">
                 <TextBlock Text="Format" Style="{StaticResource Caption}" />
                 <ComboBox x:Name="FormatBox" Width="70" />
-                <TextBlock Text="FPS" Style="{StaticResource Caption}" />
+                <TextBlock x:Name="FpsLabel" Text="FPS" Style="{StaticResource Caption}" />
                 <ComboBox x:Name="FpsBox" Width="56" />
                 <TextBlock Text="Breite" Style="{StaticResource Caption}" />
                 <ComboBox x:Name="WidthBox" Width="96" />

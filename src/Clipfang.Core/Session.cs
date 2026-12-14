@@ -136,7 +136,6 @@ public sealed class AppSettings
     public bool DrawMouse { get; set; } = true;
     public ExportFormat ExportFormat { get; set; } = ExportFormat.Gif;
     public int GifFps { get; set; } = 15;
-    public int Mp4Fps { get; set; } = 30;
     public int? ExportMaxWidth { get; set; }
     public ExportQuality ExportQuality { get; set; } = ExportQuality.High;
     public bool GifLoop { get; set; } = true;

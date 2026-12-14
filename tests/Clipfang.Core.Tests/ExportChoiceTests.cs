@@ -30,6 +30,14 @@ public class ExportChoiceTests
         Assert.Equal(dither, o.Dither);
     }
 
+    [Fact]
+    public void Mp4_always_uses_master_fps()
+    {
+        var o = Assert.IsType<Mp4Options>(new ExportChoice(ExportFormat.Mp4, 12, null, ExportQuality.High).ToOptions("m", "o.mp4", 0, 10, 10));
+
+        Assert.Equal(TrimRange.MasterFps, o.Fps);
+    }
+
     [Theory]
     [InlineData(ExportQuality.High, 20)]
     [InlineData(ExportQuality.Medium, 24)]
