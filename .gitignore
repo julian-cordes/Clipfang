@@ -492,3 +492,6 @@ $RECYCLE.BIN/
 
 # Fertige Setups aus installeruild.ps1
 dist/
+
+# yt-dlp, lokal geladen
+tools/yt-dlp/
