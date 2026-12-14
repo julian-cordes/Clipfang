@@ -32,8 +32,8 @@ Voraussetzungen:
 Repository klonen und starten:
 
 ```powershell
-git clone <repo-url>
-cd GIF-Creator
+git clone https://github.com/julian-cordes/Clipfang.git
+cd Clipfang
 dotnet run --project src\Clipfang.App
 ```
 
