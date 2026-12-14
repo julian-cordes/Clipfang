@@ -495,3 +495,7 @@ dist/
 
 # yt-dlp, lokal geladen
 tools/yt-dlp/
+
+# Interne Notizen, nur lokal
+CLAUDE.md
+plans/
